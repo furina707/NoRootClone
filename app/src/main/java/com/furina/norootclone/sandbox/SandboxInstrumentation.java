@@ -110,7 +110,8 @@ public class SandboxInstrumentation extends Instrumentation {
 
     @Override
     public Activity newActivity(ClassLoader cl, String className, Intent intent)
-            throws InstantiationException, IllegalAccessException, ClassNotFoundException {
+            throws InstantiationException, IllegalAccessException, ClassNotFoundException,
+            NoSuchMethodException, java.lang.reflect.InvocationTargetException {
         String targetClass = intent == null ? null
                 : intent.getStringExtra(SandboxCore.EXTRA_TARGET_CLASS);
         if (targetClass != null && isStubActivity(className)) {
