@@ -63,9 +63,11 @@ public final class CloneManager {
         for (ApplicationInfo info : pm.getInstalledApplications(PackageManager.GET_META_DATA)) {
             if (info.sourceDir == null) continue;
             if (!new File(info.sourceDir).exists()) continue;
-            // 排除宿主自身与纯系统核心进程，避免误伤
+            // 排除宿主自身与所有系统应用（含系统应用更新），只保留用户安装的第三方应用
             if (info.packageName.equals(ctx.getPackageName())) continue;
-            if (info.uid < 10000 && !info.enabled) continue;
+            if ((info.flags & ApplicationInfo.FLAG_SYSTEM) != 0) continue;
+            if ((info.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0) continue;
+            if (info.uid < 10000) continue;
             apps.add(info);
         }
         return apps;
