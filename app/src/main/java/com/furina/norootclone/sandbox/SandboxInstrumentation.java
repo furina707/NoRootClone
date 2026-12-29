@@ -265,6 +265,25 @@ public class SandboxInstrumentation extends Instrumentation {
                     "mResources", targetRes);
             Reflect.setField(activity, android.view.ContextThemeWrapper.class, "mTheme", null);
         }
+        // 按目标 APK 声明的 theme 重建主题（如 Theme.AppCompat），避免使用宿主桩主题
+        android.content.pm.PackageInfo pi = SandboxCore.getTargetPackageInfo();
+        if (pi != null) {
+            int themeRes = 0;
+            if (pi.activities != null) {
+                for (android.content.pm.ActivityInfo ai : pi.activities) {
+                    if (targetClass.equals(ai.name)) {
+                        themeRes = ai.getThemeResource();
+                        break;
+                    }
+                }
+            }
+            if (themeRes == 0 && pi.applicationInfo != null) {
+                themeRes = pi.applicationInfo.getThemeResource();
+            }
+            if (themeRes != 0) {
+                activity.setTheme(themeRes);
+            }
+        }
 
         try {
             Field f = Activity.class.getDeclaredField("mInstrumentation");
