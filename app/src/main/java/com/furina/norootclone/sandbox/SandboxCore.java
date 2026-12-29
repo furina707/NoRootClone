@@ -158,7 +158,17 @@ public final class SandboxCore {
             java.lang.reflect.Constructor<?> ctor = cl.loadClass(targetName).getDeclaredConstructor();
             ctor.setAccessible(true);
             Application app = (Application) ctor.newInstance();
-            Reflect.call(app, "attach", new Class<?>[]{Context.class}, context);
+            // 显式设置 ContextWrapper.mBase，保证即使 attach 反射被隐藏 API 拦截，
+            // getSharedPreferences/getFilesDir 等也能正确落到 SandboxContext
+            Reflect.setField(app, android.content.ContextWrapper.class, "mBase", context);
+            try {
+                java.lang.reflect.Method attach = Application.class
+                        .getDeclaredMethod("attach", Context.class);
+                attach.setAccessible(true);
+                attach.invoke(app, context);
+            } catch (Throwable ignored) {
+                // mBase 已显式注入，继续
+            }
             virtualApplication = app;
             LogCollector.i(TAG, "目标 Application 已创建: " + targetName);
             try {

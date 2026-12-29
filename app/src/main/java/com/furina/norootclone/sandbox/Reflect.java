@@ -25,7 +25,11 @@ public final class Reflect {
     public static Object call(Object target, String name, Class<?>[] types, Object... args)
             throws Throwable {
         Method m = findMethod(target.getClass(), name, types);
-        if (m == null) return null;
+        if (m == null) {
+            com.furina.norootclone.manager.LogCollector.w("Reflect",
+                    "未找到方法 " + target.getClass().getName() + "." + name);
+            return null;
+        }
         try {
             return m.invoke(target, args);
         } catch (InvocationTargetException e) {

@@ -186,7 +186,7 @@ typedef struct {
     void *replacement;
 } hook_entry;
 
-static const hook_entry g_hooks[] = {
+static hook_entry g_hooks[] = {
         {"open", (void *) my_open},
         {"openat", (void *) my_openat},
         {"open64", (void *) my_open},
@@ -211,6 +211,12 @@ static void *lookup_replacement(const char *name) {
         if (strcmp(name, g_hooks[i].name) == 0) return g_hooks[i].replacement;
     }
     return NULL;
+}
+
+static void disable_hook(const char *name) {
+    for (size_t i = 0; i < sizeof(g_hooks) / sizeof(g_hooks[0]); i++) {
+        if (strcmp(name, g_hooks[i].name) == 0) g_hooks[i].replacement = NULL;
+    }
 }
 
 static int is_reloc_type(ElfW(Word) type) {
@@ -386,22 +392,33 @@ int vfs_install(const char *target_package,
 
     void *libc = dlopen("libc.so", RTLD_NOW | RTLD_NOLOAD);
     void *syms = libc ? libc : RTLD_NEXT;
-    real_open = (fn_open) dlsym(syms, "open");
-    real_openat = (fn_openat) dlsym(syms, "openat");
-    real_fopen = (fn_fopen) dlsym(syms, "fopen");
-    real_access = (fn_access) dlsym(syms, "access");
-    real_stat = (fn_stat) dlsym(syms, "stat");
-    real_lstat = (fn_stat) dlsym(syms, "lstat");
-    real_mkdir = (fn_mkdir) dlsym(syms, "mkdir");
-    real_unlink = (fn_unlink) dlsym(syms, "unlink");
-    real_rmdir = (fn_rmdir) dlsym(syms, "rmdir");
-    real_rename = (fn_rename) dlsym(syms, "rename");
-    if (!real_open || !real_openat || !real_fopen || !real_access ||
-        !real_stat || !real_lstat || !real_mkdir || !real_unlink ||
-        !real_rmdir || !real_rename) {
+#define RESOLVE(field, type, name) \
+    do { \
+        field = (type) dlsym(syms, name); \
+        if (!field) field = (type) dlsym(RTLD_NEXT, name); \
+    } while (0)
+    RESOLVE(real_open, fn_open, "open");
+    RESOLVE(real_openat, fn_openat, "openat");
+    RESOLVE(real_fopen, fn_fopen, "fopen");
+    RESOLVE(real_access, fn_access, "access");
+    RESOLVE(real_stat, fn_stat, "stat");
+    RESOLVE(real_lstat, fn_stat, "lstat");
+    RESOLVE(real_mkdir, fn_mkdir, "mkdir");
+    RESOLVE(real_unlink, fn_unlink, "unlink");
+    RESOLVE(real_rmdir, fn_rmdir, "rmdir");
+    RESOLVE(real_rename, fn_rename, "rename");
+#undef RESOLVE
+    if (!real_open || !real_openat || !real_fopen || !real_stat) {
         pthread_mutex_unlock(&g_lock);
         return 0;
     }
+    // 其余可选符号若为空，禁用对应 wrapper 避免空指针调用
+    if (!real_access) disable_hook("access");
+    if (!real_lstat) { disable_hook("lstat"); disable_hook("lstat64"); }
+    if (!real_mkdir) disable_hook("mkdir");
+    if (!real_unlink) disable_hook("unlink");
+    if (!real_rmdir) disable_hook("rmdir");
+    if (!real_rename) disable_hook("rename");
 
     dl_iterate_phdr(on_phdr, NULL);
     g_installed = 1;
