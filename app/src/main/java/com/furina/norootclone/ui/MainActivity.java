@@ -1,0 +1,241 @@
+package com.furina.norootclone.ui;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.content.pm.ApplicationInfo;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.BaseAdapter;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import com.furina.norootclone.R;
+import com.furina.norootclone.manager.CloneManager;
+import com.furina.norootclone.manager.LogCollector;
+import com.furina.norootclone.model.CloneInstance;
+import com.furina.norootclone.model.FingerprintProfile;
+import com.furina.norootclone.sandbox.SandboxCore;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+
+/** 宿主主界面：分身实例管理、指纹配置、启动与诊断。 */
+public class MainActivity extends Activity {
+    private static final String TAG = "MainActivity";
+
+    private final List<CloneInstance> instances = new ArrayList<>();
+    private InstanceAdapter adapter;
+    private TextView emptyHint;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+
+        emptyHint = findViewById(R.id.tv_empty);
+        ListView list = findViewById(R.id.lv_instances);
+        adapter = new InstanceAdapter();
+        list.setAdapter(adapter);
+
+        findViewById(R.id.btn_add).setOnClickListener(v -> showAppPicker());
+        findViewById(R.id.btn_logs).setOnClickListener(v -> showLogs());
+
+        instances.addAll(CloneManager.load(this));
+        refresh();
+    }
+
+    private void refresh() {
+        emptyHint.setVisibility(instances.isEmpty() ? View.VISIBLE : View.GONE);
+        adapter.notifyDataSetChanged();
+    }
+
+    private void showAppPicker() {
+        List<ApplicationInfo> apps = CloneManager.installedApps(this);
+        apps.sort(Comparator.comparing(a -> String.valueOf(a.loadLabel(getPackageManager()))));
+        String[] labels = new String[apps.size()];
+        for (int i = 0; i < apps.size(); i++) {
+            labels[i] = apps.get(i).loadLabel(getPackageManager())
+                    + "  (" + apps.get(i).packageName + ")";
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.select_app)
+                .setItems(labels, (dialog, which) -> createCloneInBackground(apps.get(which)))
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+    }
+
+    private void createCloneInBackground(ApplicationInfo target) {
+        Toast.makeText(this, "正在复制 " + target.packageName + " ...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                CloneInstance instance = CloneManager.create(this, target);
+                mainHandler.post(() -> {
+                    instances.add(instance);
+                    CloneManager.save(this, instances);
+                    refresh();
+                    Toast.makeText(this, "已创建分身: " + instance.label, Toast.LENGTH_SHORT).show();
+                });
+            } catch (Exception e) {
+                LogCollector.e(TAG, "创建分身失败", e);
+                mainHandler.post(() -> showError("创建分身失败", e));
+            }
+        }).start();
+    }
+
+    private void launch(CloneInstance instance) {
+        try {
+            SandboxCore.launch(this, instance);
+        } catch (Throwable t) {
+            LogCollector.e(TAG, "启动分身异常", t);
+            showError("启动分身失败", t);
+        }
+    }
+
+    private void showFingerprintEditor(CloneInstance instance) {
+        View view = LayoutInflater.from(this).inflate(R.layout.dialog_fingerprint, null);
+        EditText brand = view.findViewById(R.id.et_brand);
+        EditText model = view.findViewById(R.id.et_model);
+        EditText androidId = view.findViewById(R.id.et_android_id);
+        EditText imei = view.findViewById(R.id.et_imei);
+        EditText mac = view.findViewById(R.id.et_mac);
+        EditText lat = view.findViewById(R.id.et_lat);
+        EditText lon = view.findViewById(R.id.et_lon);
+
+        FingerprintProfile p = instance.profile;
+        brand.setText(p.brand);
+        model.setText(p.model);
+        androidId.setText(p.androidId);
+        imei.setText(p.imei);
+        mac.setText(p.macAddress);
+        lat.setText(String.valueOf(p.latitude));
+        lon.setText(String.valueOf(p.longitude));
+
+        new AlertDialog.Builder(this)
+                .setTitle("指纹配置 · " + instance.label)
+                .setView(view)
+                .setPositiveButton(R.string.save, (d, w) -> {
+                    p.brand = brand.getText().toString().trim();
+                    p.manufacturer = p.brand;
+                    p.model = model.getText().toString().trim();
+                    p.androidId = androidId.getText().toString().trim();
+                    p.imei = imei.getText().toString().trim();
+                    p.macAddress = mac.getText().toString().trim();
+                    try {
+                        p.latitude = Double.parseDouble(lat.getText().toString().trim());
+                        p.longitude = Double.parseDouble(lon.getText().toString().trim());
+                    } catch (NumberFormatException ignored) {
+                    }
+                    CloneManager.save(this, instances);
+                    Toast.makeText(this, "指纹已保存，下次启动分身生效", Toast.LENGTH_SHORT).show();
+                })
+                .setNeutralButton("重新随机", (d, w) -> {
+                    instance.profile = FingerprintProfile.randomFor(instance.targetPackage);
+                    CloneManager.save(this, instances);
+                    Toast.makeText(this, "已生成新的随机指纹", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+    }
+
+    private void showLogs() {
+        ScrollView scroll = new ScrollView(this);
+        TextView tv = new TextView(this);
+        tv.setText(LogCollector.dump());
+        tv.setTextSize(12);
+        tv.setPadding(16, 16, 16, 16);
+        scroll.addView(tv);
+        new AlertDialog.Builder(this)
+                .setTitle("诊断日志")
+                .setView(scroll)
+                .setPositiveButton("清空", (d, w) -> LogCollector.clear())
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void showError(String title, Throwable t) {
+        String msg = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(msg + "\n\n可点击「日志」查看详细诊断信息。")
+                .setPositiveButton(android.R.string.ok, null)
+                .show();
+    }
+
+    private class InstanceAdapter extends BaseAdapter {
+        @Override
+        public int getCount() {
+            return instances.size();
+        }
+
+        @Override
+        public Object getItem(int position) {
+            return instances.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            View v = convertView;
+            ViewHolder h;
+            if (v == null) {
+                v = LayoutInflater.from(MainActivity.this)
+                        .inflate(R.layout.item_instance, parent, false);
+                h = new ViewHolder(v);
+                v.setTag(h);
+            } else {
+                h = (ViewHolder) v.getTag();
+            }
+            CloneInstance item = instances.get(position);
+            h.label.setText(item.label + " · #" + item.id);
+            h.pkg.setText(item.targetPackage + "\n"
+                    + (item.profile == null ? "" : item.profile.brand + " " + item.profile.model
+                    + " · AndroidID " + item.profile.androidId));
+            h.launch.setOnClickListener(w -> launch(item));
+            h.fingerprint.setOnClickListener(w -> showFingerprintEditor(item));
+            h.delete.setOnClickListener(w -> new AlertDialog.Builder(MainActivity.this)
+                    .setTitle("删除分身")
+                    .setMessage("确定删除 [" + item.label + "] 及其隔离数据吗？")
+                    .setPositiveButton(R.string.delete, (d, which) -> {
+                        CloneManager.delete(MainActivity.this, item);
+                        instances.remove(item);
+                        CloneManager.save(MainActivity.this, instances);
+                        refresh();
+                    })
+                    .setNegativeButton(R.string.cancel, null)
+                    .show());
+            return v;
+        }
+    }
+
+    private static class ViewHolder {
+        final TextView label;
+        final TextView pkg;
+        final Button launch;
+        final Button fingerprint;
+        final Button delete;
+
+        ViewHolder(View v) {
+            label = v.findViewById(R.id.tv_label);
+            pkg = v.findViewById(R.id.tv_package);
+            launch = v.findViewById(R.id.btn_launch);
+            fingerprint = v.findViewById(R.id.btn_fingerprint);
+            delete = v.findViewById(R.id.btn_delete);
+        }
+    }
+}

@@ -1,0 +1,2 @@
+-keep class com.furina.norootclone.sandbox.** { *; }
+-keep class android.os.ServiceManager { *; }
