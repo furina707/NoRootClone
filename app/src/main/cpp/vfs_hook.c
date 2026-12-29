@@ -199,8 +199,8 @@ static uintptr_t dyn_addr(uintptr_t bias, ElfW(Addr) ptr) {
 static void patch_slot(void **slot, void *replacement) {
     uintptr_t page = (uintptr_t) slot & ~(uintptr_t) (sysconf(_SC_PAGESIZE) - 1);
     long page_size = sysconf(_SC_PAGESIZE);
-    if (mprotect((void *) page, (size_t) page_size,
-                 PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+    // GOT/PLT 是数据页，不需要 PROT_EXEC；请求执行权限会触发 SELinux execmod 拒绝
+    if (mprotect((void *) page, (size_t) page_size, PROT_READ | PROT_WRITE) != 0) {
         return;
     }
     void *old = __atomic_load_n(slot, __ATOMIC_SEQ_CST);
@@ -208,7 +208,7 @@ static void patch_slot(void **slot, void *replacement) {
         __atomic_store_n(slot, replacement, __ATOMIC_SEQ_CST);
         g_hook_count++;
     }
-    mprotect((void *) page, (size_t) page_size, PROT_READ | PROT_EXEC);
+    mprotect((void *) page, (size_t) page_size, PROT_READ);
 }
 
 static void patch_relocations(uintptr_t bias,
