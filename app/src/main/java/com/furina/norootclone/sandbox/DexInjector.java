@@ -58,8 +58,12 @@ public final class DexInjector {
             Method addAssetPath = AssetManager.class.getDeclaredMethod(
                     "addAssetPath", String.class);
             addAssetPath.setAccessible(true);
+            // 手工创建的 AssetManager 不含系统框架资源，必须先挂载 framework-res.apk，
+            // 否则目标 APK 中引用系统属性/样式的 Drawable 会 Resources$NotFoundException
+            addAssetPath.invoke(assets, "/system/framework/framework-res.apk");
             for (String path : apkPaths) {
-                addAssetPath.invoke(assets, path);
+                Object cookie = addAssetPath.invoke(assets, path);
+                LogCollector.i(TAG, "addAssetPath=" + path + " cookie=" + cookie);
             }
             Configuration config = host.getResources().getConfiguration();
             Resources targetResources = new Resources(
