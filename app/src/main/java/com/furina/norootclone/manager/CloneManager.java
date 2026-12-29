@@ -142,6 +142,9 @@ public final class CloneManager {
         } catch (IOException e) {
             LogCollector.e(TAG, "复制 APK 失败: " + src, e);
         }
+        // Android 14+ 禁止加载可写的 Dex/APK 文件，复制完成后必须设为只读
+        //noinspection ResultOfMethodCallIgnored
+        dst.setReadOnly();
     }
 
     public static void delete(Context ctx, CloneInstance instance) {

@@ -44,6 +44,11 @@ public final class SandboxCore {
         HiddenApi.unseal();
 
         // 2. 解析目标 APK 包信息
+        for (String apk : instance.apkPaths) {
+            // 兼容旧版本已创建的可写 APK 副本
+            //noinspection ResultOfMethodCallIgnored
+            new File(apk).setReadOnly();
+        }
         targetPackageInfo = DexInjector.parsePackageInfo(host, instance.apkPaths[0]);
 
         // 3. 注入目标 APK 的 Dex 与资源
