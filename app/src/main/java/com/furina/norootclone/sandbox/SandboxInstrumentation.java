@@ -88,7 +88,6 @@ public class SandboxInstrumentation extends Instrumentation {
             }
             // 绑定 mThread，避免系统报 "Uninitialized ActivityThread"
             Reflect.setField(hook, Instrumentation.class, "mThread", thread);
-            Reflect.setField(original, Instrumentation.class, "mThread", thread);
             instField.set(thread, hook);
             activeHook = hook;
 
