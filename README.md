@@ -1,67 +1,80 @@
-# NoRootClone Lite · 免 Root / 免 ADB 应用分身
+# NoRootClone Engine · 免 Root / 免 ADB 多进程虚拟化引擎
 
-一个**纯 Java、无 native Hook、不需要 root、不需要 ADB、不需要 Shizuku / Xposed / LSPosed** 的 Android 应用分身原型。
+一个**纯用户态、不需要 root、不需要 ADB、不需要 Shizuku / Xposed / LSPosed** 的 Android 应用虚拟化引擎。
+目标 APK 不安装到系统，由宿主复制到私有目录后在宿主声明的**多进程槽位**中运行，各分身拥有独立的数据空间。
 
-面向 **Android 8–10**（也面向更高版本做尽力兼容），只做一件事：把已安装应用的 APK 复制到宿主私有目录，在宿主进程内加载运行，并为每个分身分配独立的数据目录。不做指纹伪造、不做反检测、不做系统级隔离。
+面向 **Android 8–10**（同时尽力兼容更高版本），不做指纹伪造、不做反检测、不做系统级隔离。
 
 ## 为什么是这套架构
 
-在「无 root + 无 ADB + Android 10 以下」三个条件下：
+在「无 root + 无 ADB + Android 10 以下」条件下：
 
-- 系统多用户 / Work Profile 需要 `pm create-user` / `pm install-existing` 等 shell 权限，只能靠 root 或 ADB；Shizuku 在 Android 11 以下也必须先连电脑用 ADB 启动（无线调试是 Android 11 才引入的）→ **不可行**
+- 系统多用户 / Work Profile 需要 `pm create-user` / `pm install-existing` 等 shell 权限，只能靠 root 或 ADB；Shizuku 在 Android 11 以下必须先连电脑用 ADB 启动（无线调试是 Android 11 才引入的）→ **不可行**
 - 厂商自带「应用分身」第三方 App 无法程序化调用 → **不可行**
-- **进程内虚拟化（占坑 + ClassLoader + 沙箱 Context）** 只需要普通应用权限，且 Android 5–10 正是 VirtualApp / DroidPlugin 类技术最成熟的区间（隐藏 API 限制从 Android 9 才有，Android 9/10 用 Java 反射即可豁免）→ **唯一可行**
+- **进程内/多进程槽位虚拟化**：只需普通应用权限；Android 5–10 是 VirtualApp / DroidPlugin 类技术最成熟的区间 → **唯一可行**
 
-## 原理
+## 架构
 
 ```
-用户点击「启动分身」
-   │
-   ├─ 1. HiddenApi.unseal()  (Android 9/10 Java 反射豁免隐藏 API；Android 8 自动跳过)
-   │
-   ├─ 2. DexInjector
-   │     合并目标 APK 的 dexElements 到宿主 ClassLoader + AssetManager.addAssetPath
-   │
-    ├─ 3. SandboxInstrumentation.install()
-    │     从 ContextImpl.mMainThread 获取 ActivityThread 并替换 mInstrumentation
-    │
-    └─ 4. 后台线程 startActivity(StubActivity)
-          系统只校验 Manifest 中声明的 StubActivity（AMS 通过），
-          Instrumentation.newActivity() 将其实例化为真实目标 Activity，
-          execStartActivity() 全量占坑路由目标应用内部跳转，
-          callActivityOnCreate() 注入 SandboxContext 与目标 Application。
+宿主进程 (com.furina.norootclone)
+  ├─ CloneManager          解析/复制已安装第三方 APK（base + split）
+  ├─ ComponentRouter       解析目标 APK 组件声明的 processName → 映射宿主槽位 :p0..:p3
+  ├─ SlotRuntime           startComponent 前同步绑定 :pN 对应的实例上下文
+  └─ SandboxCore           HiddenApi(JNI) + VfsRedirect(GOT Hook) + DexInjector
+
+槽位进程 :p0 / :p1 / :p2 / :p3（CloneApp.onCreate → SlotRuntime.initSlotProcess）
+  ├─ DexInjector           合并目标 dexElements + AssetManager.addAssetPath
+  ├─ VfsRedirect           进程内 libc open/openat/stat 路径重定向到分身私有目录
+  ├─ SandboxInstrumentation
+  │    ├─ 替换 ActivityThread.mInstrumentation
+  │    ├─ execStartActivity 全量占坑路由（目标应用内跳转）
+  │    └─ newActivity 还原真实 Activity + 注入 SandboxContext
+  ├─ SandboxContext        Context 级数据隔离 + Service/Broadcast 路由
+  └─ StubActivity_pN_x / StubService_pN / StubProvider_pN / StubReceiver_pN
+       └─ 代理目标 APK 对应组件的生命周期
 ```
 
-`SandboxContext` 将 `getFilesDir()` / `getCacheDir()` / `getDatabasePath()` /
-`getSharedPreferences()` / `openFileOutput()` / `getExternalFilesDir()` 全部映射到
-`<宿主>/files/virtual/users/<实例ID>/<目标包名>/`，实现各分身之间与主应用之间的数据分离。
+### 进程映射规则
+
+`ComponentRouter.buildProcessSlots(PackageInfo)` 读取目标 APK 的 `ActivityInfo.processName` /
+`ServiceInfo.processName` / `ProviderInfo.processName`（`PackageManager.getPackageArchiveInfo`），
+将目标默认进程映射为 `:p0`、其余独立进程依次映射为 `:p1`、`:p2`、`:p3`。
+**同一目标进程的所有组件始终落在同一宿主槽位进程**，保证目标应用内部跨组件状态一致，
+且不同目标进程不会互相污染；多个分身实例共享槽位进程但各自拥有独立虚拟数据目录。
+
+### 数据隔离
+
+- `SandboxContext` 将 `files` / `cache` / `databases` / `shared_prefs` / `openFileOutput` /
+  `getExternalFilesDir` 映射到 `<宿主>/files/virtual/users/<实例ID>/<目标包名>/`
+- `XmlSharedPreferences` 独立读写隔离目录中的 XML
+- `VfsRedirect`（`vfs_hook.c`）在进程内 Hook libc 的 `open/openat/fopen/stat/access/mkdir/unlink/rename`，
+  把命中 `/data/user/0/<目标包名>`、`/data/data/<目标包名>` 的原生路径重定向到同一虚拟目录
+- `HiddenApi`（`vcore_jni.cpp`）通过 JNI `GetMethodID` 豁免 Android 9+ 隐藏 API 限制（无需 root）
 
 ## 功能
 
-- 选择已安装应用创建分身（自动复制 base.apk 与 split apk）
-- 支持创建多个实例，每个实例拥有独立 `files` / `cache` / `databases` / `shared_prefs`
-- 实例信息查看、删除（含隔离数据清理）
-- 诊断日志面板（无需 adb 即可排查启动问题）
-- GitHub Actions 自动构建 Debug APK，无需 NDK / CMake
+- 选择第三方已安装应用创建分身，自动复制 base/split APK 并设为只读（满足 Android 14 可写 dex 限制）
+- 支持创建多个实例，每实例独立数据与进程槽位
+- 四大组件代理：Activity / Service / Provider / Receiver（含进程内动态广播总线）
+- 桌面与内置诊断日志，启动初始化在后台线程执行，避免点击后主线程输入 ANR
+- GitHub Actions 自动构建 Debug APK 与 Release
 
 ## 构建
 
-只需 JDK 17 + Android SDK（platform 34、build-tools 34.0.0），**不需要 NDK**：
+JDK 17 + Android SDK 34 + NDK 25.2.9519653 + CMake 3.22.1：
 
 ```bash
 ./gradlew assembleDebug
 # 产物：app/build/outputs/apk/debug/app-debug.apk
 ```
 
-也可直接下载 GitHub Actions 的 `NoRootClone-Lite-debug` artifact 或 Release 中的 APK。
+## 已知限制（重要）
 
-## 已知限制
-
-1. **只做 Java 层数据目录隔离**：目标代码若直接使用硬编码绝对路径 `/data/data/<目标包名>`（不走 Context API），不会自动重定向；v2 完整版曾有 native GOT Hook，本 Lite 版为免 NDK/免 ADB 已移除。
-2. **不做指纹隔离**：Android ID、IMEI、MAC、GPS、Build 均与主设备一致，因此不适合对抗账号风控或多设备指纹场景。
-3. **应用内二次跳转 Activity**：已补齐 `execStartActivity` 占坑路由，同进程内跳转可还原；但目标 App 声明了独立 `:remote` 进程时，其组件仍被强制拉进宿主进程，需要多进程桩才能完全兼容（如闲鱼的 `u4proc`/Flutter Boost 多进程架构）。
-4. **单进程共享**：多个分身共享宿主进程堆、GC 与线程池，一个分身崩溃会影响同进程的其他分身；建议同时运行 1–3 个实例。
-5. **Android 11+ 尽力兼容**：更高版本对隐藏 API 与反射的限制更严，需用 JNI `GetMethodID` 等方案适配（可参考 Git 历史中的完整版）。
+1. **静态 ContentProvider 权限/URI**：宿主 Manifest 只声明固定槽位 authority（`.stub_pN`），目标 APK 静态 Provider 的原始 authority 未被系统注册，跨 authority `ContentResolver` 调用需要进一步做 authority→桩 URI 重写。
+2. **静态 BroadcastReceiver**：目标 Manifest 中声明的静态接收器不会被系统自动拉起；动态注册的接收器由 `SandboxContext` 的进程内广播总线分发。
+3. **Android 11+**：隐藏 API 与 Binder 结构更严格，VFS GOT Hook / `ServiceManager` 访问可能需按版本适配；首发目标仍是 Android 8–10。
+4. **单宿主进程组**：所有分身共享宿主 UID 与槽位进程，签名校验 / Play Integrity / 反虚拟机检测（如闲鱼的 `u4proc` + Flutter Boost 强校验）可能拒绝服务；不做指纹伪造与反检测。
+5. **同时运行实例**：每实例可占用最多 4 个槽位进程，建议 1–3 个分身并行，避免内存过大。
 
 ## 法律与合规声明
 
