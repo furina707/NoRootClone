@@ -117,14 +117,21 @@ public final class SandboxCore {
             new File(apk).setReadOnly();
         }
         targetPackageInfo = DexInjector.parsePackageInfo(host, instance.apkPaths[0]);
-        targetClassLoader = DexInjector.inject(host, instance.apkPaths,
+        targetClassLoader = DexInjector.inject(host, instance.targetPackage, instance.apkPaths,
                 dexOptDir.getAbsolutePath(), libDir.getAbsolutePath());
     }
 
     public static SandboxContext createSandboxContext(Context base) {
         CloneInstance instance = currentInstance;
         if (instance == null) return null;
-        ApplicationInfo appInfo = DexInjector.parseApplicationInfo(targetPackageInfo, getBaseApk());
+        ApplicationInfo appInfo = null;
+        try {
+            appInfo = base.getPackageManager().getApplicationInfo(instance.targetPackage, 0);
+        } catch (Throwable ignored) {
+        }
+        if (appInfo == null) {
+            appInfo = DexInjector.parseApplicationInfo(targetPackageInfo, getBaseApk());
+        }
         if (appInfo != null) {
             appInfo = new ApplicationInfo(appInfo);
             appInfo.dataDir = instance.getVirtualDataDir(base.getFilesDir()).getAbsolutePath();

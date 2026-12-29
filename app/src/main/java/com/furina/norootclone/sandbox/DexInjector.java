@@ -27,6 +27,23 @@ public final class DexInjector {
         return inject(host, apkPaths, new File(nativeDir, "dex_opt").getAbsolutePath(), nativeDir);
     }
 
+    public static ClassLoader inject(Context host, String targetPackage, String[] apkPaths,
+                                     String optDirPath, String nativeDir) {
+        // 优先使用系统为目标已安装 APK 装配的 Resources（含 overlay/配置/动态资源），
+        // 避免手工 new AssetManager().addAssetPath() 丢失复杂资源条目
+        try {
+            android.content.res.Resources real = host.getPackageManager()
+                    .getResourcesForApplication(targetPackage);
+            if (real != null) {
+                SandboxCore.setTargetResources(real);
+                LogCollector.i(TAG, "已使用系统装配Resources: " + targetPackage);
+            }
+        } catch (Throwable t) {
+            LogCollector.w(TAG, "无法获取系统Resources，回退手工装配: " + t.getMessage());
+        }
+        return inject(host, apkPaths, optDirPath, nativeDir);
+    }
+
     public static ClassLoader inject(Context host, String[] apkPaths,
                                      String optDirPath, String nativeDir) {
         if (apkPaths == null || apkPaths.length == 0) {
@@ -53,7 +70,7 @@ public final class DexInjector {
         LogCollector.i(TAG, "已创建独立目标 ClassLoader: " + apkPaths.length + " 个 APK");
 
         // 挂载目标资源路径
-        try {
+        if (SandboxCore.getTargetResources() == null) try {
             AssetManager assets = AssetManager.class.newInstance();
             Method addAssetPath = AssetManager.class.getDeclaredMethod(
                     "addAssetPath", String.class);
