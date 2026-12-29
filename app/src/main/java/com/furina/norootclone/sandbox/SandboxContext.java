@@ -134,7 +134,9 @@ public class SandboxContext extends ContextWrapper {
     public SQLiteDatabase openOrCreateDatabase(String name, int mode,
                                                CursorFactory factory,
                                                android.database.DatabaseErrorHandler errorHandler) {
-        return SQLiteDatabase.openOrCreateDatabase(getDatabasePath(name), factory, errorHandler);
+        return SQLiteDatabase.openDatabase(
+                getDatabasePath(name).getAbsolutePath(), factory,
+                SQLiteDatabase.CREATE_IF_NECESSARY | SQLiteDatabase.OPEN_READWRITE, errorHandler);
     }
 
     @Override
@@ -165,7 +167,7 @@ public class SandboxContext extends ContextWrapper {
     }
 
     @Override
-    public File getExternalCacheDirs() {
+    public File[] getExternalCacheDirs() {
         return new File[]{getExternalCacheDir()};
     }
 

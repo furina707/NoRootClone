@@ -81,8 +81,8 @@ public final class CloneManager {
                     packageName, PackageManager.GET_ACTIVITIES);
             if (pi.activities != null) {
                 for (android.content.pm.ActivityInfo a : pi.activities) {
-                    if (Intent.ACTION_MAIN.equals(a.action) &&
-                            Intent.CATEGORY_LAUNCHER.equals(a.category)) {
+                    if (a.name != null && (a.name.toLowerCase().contains("main")
+                            || a.name.toLowerCase().contains("launch"))) {
                         return a.name;
                     }
                 }

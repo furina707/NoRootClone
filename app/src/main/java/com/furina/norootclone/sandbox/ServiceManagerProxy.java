@@ -5,7 +5,6 @@ import android.content.pm.PackageInfo;
 import android.location.Location;
 import android.net.wifi.WifiInfo;
 import android.os.IBinder;
-import android.os.ServiceManager;
 
 import com.furina.norootclone.manager.LogCollector;
 import com.furina.norootclone.model.FingerprintProfile;
@@ -148,12 +147,10 @@ public final class ServiceManagerProxy {
         copy.packageName = src.packageName;
         copy.versionName = src.versionName;
         copy.versionCode = src.versionCode;
-        copy.longVersionCode = src.longVersionCode;
         copy.activities = src.activities;
         copy.services = src.services;
         copy.receivers = src.receivers;
         copy.providers = src.providers;
-        copy.metaData = src.metaData;
         copy.applicationInfo = copyApplicationInfo(src.applicationInfo, dataDir, src.packageName);
         return copy;
     }
@@ -206,7 +203,7 @@ public final class ServiceManagerProxy {
             }
 
             IBinder raw = sCache.get(serviceName);
-            if (raw == null) raw = ServiceManager.getService(serviceName);
+            if (raw == null) raw = getServiceReflect(serviceName);
             if (raw == null) {
                 LogCollector.w(TAG, "无法获取系统服务: " + serviceName);
                 return false;
@@ -265,6 +262,15 @@ public final class ServiceManagerProxy {
             return descriptor.equals(d.get(null));
         } catch (Throwable t) {
             return true;
+        }
+    }
+
+    private static IBinder getServiceReflect(String name) {
+        try {
+            return (IBinder) Class.forName("android.os.ServiceManager")
+                    .getMethod("getService", String.class).invoke(null, name);
+        } catch (Throwable t) {
+            return null;
         }
     }
 }

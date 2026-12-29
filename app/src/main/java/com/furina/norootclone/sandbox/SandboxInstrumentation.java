@@ -70,12 +70,6 @@ public class SandboxInstrumentation extends Instrumentation {
     }
 
     @Override
-    public Activity newActivity(ClassLoader cl, String className)
-            throws InstantiationException, IllegalAccessException, ClassNotFoundException {
-        return super.newActivity(cl, className);
-    }
-
-    @Override
     public void callActivityOnCreate(Activity activity, Bundle icicle) {
         prepare(activity);
         super.callActivityOnCreate(activity, icicle);
