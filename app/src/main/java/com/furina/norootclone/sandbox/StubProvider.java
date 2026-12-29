@@ -32,18 +32,58 @@ public class StubProvider extends ContentProvider {
             java.lang.reflect.Constructor<?> ctor = cl.loadClass(className).getDeclaredConstructor();
             ctor.setAccessible(true);
             target = (ContentProvider) ctor.newInstance();
-            SandboxContext sandbox = SandboxCore.createSandboxContext(ctx);
+            SandboxContext sandbox = SandboxCore.createSandboxContext(ctx.getBaseContext());
+            if (sandbox == null) return false;
+            SandboxCore.attachVirtualApplication(sandbox);
             Reflect.setField(target, ContentProvider.class, "mContext", sandbox);
             Reflect.call(target, "attachInfo",
                     new Class<?>[]{Context.class, android.content.pm.ProviderInfo.class},
                     sandbox, SlotRuntime.buildProviderInfo(sandbox, className));
-            Reflect.call(target, "onCreate", new Class<?>[0]);
+            Object created = Reflect.call(target, "onCreate", new Class<?>[0]);
             LogCollector.i(TAG, "已代理 Provider: " + className);
-            return true;
+            return Boolean.TRUE.equals(created);
         } catch (Throwable t) {
             LogCollector.e(TAG, "代理 Provider 失败: " + className, t);
             return false;
         }
+    }
+
+    @Override
+    public android.os.ParcelFileDescriptor openFile(Uri uri, String mode)
+            throws java.io.FileNotFoundException {
+        if (target == null) return super.openFile(uri, mode);
+        return target.openFile(uri, mode);
+    }
+
+    @Override
+    public android.content.res.AssetFileDescriptor openAssetFileDescriptor(Uri uri, String mode)
+            throws java.io.FileNotFoundException {
+        if (target == null) return super.openAssetFileDescriptor(uri, mode);
+        return target.openAssetFileDescriptor(uri, mode);
+    }
+
+    @Override
+    public java.io.InputStream openInputStream(Uri uri) {
+        if (target == null) return super.openInputStream(uri);
+        return target.openInputStream(uri);
+    }
+
+    @Override
+    public java.io.OutputStream openOutputStream(Uri uri) {
+        if (target == null) return super.openOutputStream(uri);
+        return target.openOutputStream(uri);
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (target != null) target.onConfigurationChanged(newConfig);
+    }
+
+    @Override
+    public void shutdown() {
+        if (target != null) target.shutdown();
+        super.shutdown();
     }
 
     @Override

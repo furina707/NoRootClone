@@ -12,13 +12,18 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <pthread.h>
+#include <limits.h>
+#include <errno.h>
 
 /**
  * 进程内 ELF GOT/PLT Hook（无需 root、无需 ptrace）。
  * 仅重写命中目标包名的绝对路径，其余路径原样透传，因此宿主自身不受影响。
  */
 
-#define MAX_PATH 1024
+#define MAX_PATH PATH_MAX
+#define DATA_PREFIX_COUNT 3
+#define EXT_PREFIX_COUNT 2
 
 #if defined(__LP64__)
 #define NRC_R_SYM(i)  ((i) >> 32)
@@ -28,11 +33,13 @@
 #define NRC_R_TYPE(i) ((i) & 0xffU)
 #endif
 
-static char g_prefix_data[4][MAX_PATH];
+static char g_prefix_data[DATA_PREFIX_COUNT][MAX_PATH];
 static char g_virtual_data[MAX_PATH];
-static char g_prefix_ext[2][MAX_PATH];
+static char g_prefix_ext[EXT_PREFIX_COUNT][MAX_PATH];
 static char g_virtual_ext[MAX_PATH];
 static int g_hook_count = 0;
+static int g_installed = 0;
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 
 typedef int (*fn_open)(const char *, int, ...);
 typedef int (*fn_openat)(int, const char *, int, ...);
@@ -55,22 +62,23 @@ static fn_unlink real_unlink;
 static fn_rmdir real_rmdir;
 static fn_rename real_rename;
 
+/* 返回 1=已重写，0=未命中，-1=重写后超长(ENAMETOOLONG) */
 static int rewrite_path(const char *path, char *out, size_t out_size) {
     if (path == NULL || path[0] != '/') return 0;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < DATA_PREFIX_COUNT; i++) {
         size_t len = strlen(g_prefix_data[i]);
         if (len > 0 && strncmp(path, g_prefix_data[i], len) == 0 &&
             (path[len] == '/' || path[len] == '\0')) {
-            snprintf(out, out_size, "%s%s", g_virtual_data, path + len);
-            return 1;
+            int n = snprintf(out, out_size, "%s%s", g_virtual_data, path + len);
+            return (n < 0 || (size_t) n >= out_size) ? -1 : 1;
         }
     }
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < EXT_PREFIX_COUNT; i++) {
         size_t len = strlen(g_prefix_ext[i]);
         if (len > 0 && strncmp(path, g_prefix_ext[i], len) == 0 &&
             (path[len] == '/' || path[len] == '\0')) {
-            snprintf(out, out_size, "%s%s", g_virtual_ext, path + len);
-            return 1;
+            int n = snprintf(out, out_size, "%s%s", g_virtual_ext, path + len);
+            return (n < 0 || (size_t) n >= out_size) ? -1 : 1;
         }
     }
     return 0;
@@ -79,26 +87,31 @@ static int rewrite_path(const char *path, char *out, size_t out_size) {
 static int my_open(const char *path, int flags, ...) {
     char buf[MAX_PATH];
     mode_t mode = 0;
-    if (flags & O_CREAT) {
+    if ((flags & O_CREAT) || (flags & O_TMPFILE) == O_TMPFILE) {
         va_list ap;
         va_start(ap, flags);
         mode = va_arg(ap, mode_t);
         va_end(ap);
     }
-    if (rewrite_path(path, buf, sizeof(buf))) return real_open(buf, flags, mode);
+    int r = rewrite_path(path, buf, sizeof(buf));
+    if (r < 0) { errno = ENAMETOOLONG; return -1; }
+    if (r > 0) return real_open(buf, flags, mode);
     return real_open(path, flags, mode);
 }
 
 static int my_openat(int dirfd, const char *path, int flags, ...) {
     char buf[MAX_PATH];
     mode_t mode = 0;
-    if (flags & O_CREAT) {
+    if ((flags & O_CREAT) || (flags & O_TMPFILE) == O_TMPFILE) {
         va_list ap;
         va_start(ap, flags);
         mode = va_arg(ap, mode_t);
         va_end(ap);
     }
-    if (dirfd == AT_FDCWD && rewrite_path(path, buf, sizeof(buf))) {
+    // 绝对路径下 dirfd 被内核忽略，无论 dirfd 为何都应重写
+    int r = rewrite_path(path, buf, sizeof(buf));
+    if (r < 0) { errno = ENAMETOOLONG; return -1; }
+    if (r > 0) {
         return real_openat(dirfd, buf, flags, mode);
     }
     return real_openat(dirfd, path, flags, mode);
@@ -106,43 +119,57 @@ static int my_openat(int dirfd, const char *path, int flags, ...) {
 
 static FILE *my_fopen(const char *path, const char *mode) {
     char buf[MAX_PATH];
-    if (rewrite_path(path, buf, sizeof(buf))) return real_fopen(buf, mode);
+    int r = rewrite_path(path, buf, sizeof(buf));
+    if (r < 0) { errno = ENAMETOOLONG; return NULL; }
+    if (r > 0) return real_fopen(buf, mode);
     return real_fopen(path, mode);
 }
 
 static int my_access(const char *path, int mode) {
     char buf[MAX_PATH];
-    if (rewrite_path(path, buf, sizeof(buf))) return real_access(buf, mode);
+    int r = rewrite_path(path, buf, sizeof(buf));
+    if (r < 0) { errno = ENAMETOOLONG; return -1; }
+    if (r > 0) return real_access(buf, mode);
     return real_access(path, mode);
 }
 
 static int my_stat(const char *path, struct stat *st) {
     char buf[MAX_PATH];
-    if (rewrite_path(path, buf, sizeof(buf))) return real_stat(buf, st);
+    int r = rewrite_path(path, buf, sizeof(buf));
+    if (r < 0) { errno = ENAMETOOLONG; return -1; }
+    if (r > 0) return real_stat(buf, st);
     return real_stat(path, st);
 }
 
 static int my_lstat(const char *path, struct stat *st) {
     char buf[MAX_PATH];
-    if (rewrite_path(path, buf, sizeof(buf))) return real_lstat(buf, st);
+    int r = rewrite_path(path, buf, sizeof(buf));
+    if (r < 0) { errno = ENAMETOOLONG; return -1; }
+    if (r > 0) return real_lstat(buf, st);
     return real_lstat(path, st);
 }
 
 static int my_mkdir(const char *path, mode_t mode) {
     char buf[MAX_PATH];
-    if (rewrite_path(path, buf, sizeof(buf))) return real_mkdir(buf, mode);
+    int r = rewrite_path(path, buf, sizeof(buf));
+    if (r < 0) { errno = ENAMETOOLONG; return -1; }
+    if (r > 0) return real_mkdir(buf, mode);
     return real_mkdir(path, mode);
 }
 
 static int my_unlink(const char *path) {
     char buf[MAX_PATH];
-    if (rewrite_path(path, buf, sizeof(buf))) return real_unlink(buf);
+    int r = rewrite_path(path, buf, sizeof(buf));
+    if (r < 0) { errno = ENAMETOOLONG; return -1; }
+    if (r > 0) return real_unlink(buf);
     return real_unlink(path);
 }
 
 static int my_rmdir(const char *path) {
     char buf[MAX_PATH];
-    if (rewrite_path(path, buf, sizeof(buf))) return real_rmdir(buf);
+    int r = rewrite_path(path, buf, sizeof(buf));
+    if (r < 0) { errno = ENAMETOOLONG; return -1; }
+    if (r > 0) return real_rmdir(buf);
     return real_rmdir(path);
 }
 
@@ -150,6 +177,7 @@ static int my_rename(const char *old_path, const char *new_path) {
     char a[MAX_PATH], b[MAX_PATH];
     int ra = rewrite_path(old_path, a, sizeof(a));
     int rb = rewrite_path(new_path, b, sizeof(b));
+    if (ra < 0 || rb < 0) { errno = ENAMETOOLONG; return -1; }
     return real_rename(ra ? a : old_path, rb ? b : new_path);
 }
 
@@ -161,10 +189,17 @@ typedef struct {
 static const hook_entry g_hooks[] = {
         {"open", (void *) my_open},
         {"openat", (void *) my_openat},
+        {"open64", (void *) my_open},
+        {"openat64", (void *) my_openat},
+        {"__openat", (void *) my_openat},
+        {"__openat64", (void *) my_openat},
         {"fopen", (void *) my_fopen},
+        {"fopen64", (void *) my_fopen},
         {"access", (void *) my_access},
         {"stat", (void *) my_stat},
+        {"stat64", (void *) my_stat},
         {"lstat", (void *) my_lstat},
+        {"lstat64", (void *) my_lstat},
         {"mkdir", (void *) my_mkdir},
         {"unlink", (void *) my_unlink},
         {"rmdir", (void *) my_rmdir},
@@ -197,10 +232,32 @@ static uintptr_t dyn_addr(uintptr_t bias, ElfW(Addr) ptr) {
 }
 
 static void patch_slot(void **slot, void *replacement) {
-    uintptr_t page = (uintptr_t) slot & ~(uintptr_t) (sysconf(_SC_PAGESIZE) - 1);
     long page_size = sysconf(_SC_PAGESIZE);
-    // GOT/PLT 是数据页，不需要 PROT_EXEC；请求执行权限会触发 SELinux execmod 拒绝
-    if (mprotect((void *) page, (size_t) page_size, PROT_READ | PROT_WRITE) != 0) {
+    if (page_size <= 0) return;
+    uintptr_t page = (uintptr_t) slot & ~(uintptr_t) page_size;
+    // 跨页指针无法用单页 mprotect 安全修改
+    if ((uintptr_t) slot + sizeof(void *) > page + (uintptr_t) page_size) return;
+
+    // 从 /proc/self/maps 读取原始权限，patch 后严格恢复，避免破坏 partial RELRO 页
+    int orig_prot = PROT_READ;
+    FILE *maps = fopen("/proc/self/maps", "r");
+    if (maps != NULL) {
+        char line[512];
+        while (fgets(line, sizeof(line), maps)) {
+            unsigned long start = 0, end = 0;
+            char perms[8] = {0};
+            if (sscanf(line, "%lx-%lx %7s", &start, &end, perms) == 3 &&
+                (uintptr_t) slot >= start && (uintptr_t) slot < end) {
+                orig_prot = (perms[0] == 'r' ? PROT_READ : 0)
+                        | (perms[1] == 'w' ? PROT_WRITE : 0)
+                        | (perms[2] == 'x' ? PROT_EXEC : 0);
+                break;
+            }
+        }
+        fclose(maps);
+    }
+    int rw_prot = orig_prot | PROT_READ | PROT_WRITE;
+    if (mprotect((void *) page, (size_t) page_size, rw_prot) != 0) {
         return;
     }
     void *old = __atomic_load_n(slot, __ATOMIC_SEQ_CST);
@@ -208,7 +265,7 @@ static void patch_slot(void **slot, void *replacement) {
         __atomic_store_n(slot, replacement, __ATOMIC_SEQ_CST);
         g_hook_count++;
     }
-    mprotect((void *) page, (size_t) page_size, PROT_READ);
+    mprotect((void *) page, (size_t) page_size, orig_prot);
 }
 
 static void patch_relocations(uintptr_t bias,
@@ -311,13 +368,15 @@ int vfs_install(const char *target_package,
                 const char *virtual_data_dir,
                 const char *virtual_external_dir) {
     if (target_package == NULL || virtual_data_dir == NULL) return 0;
-    g_hook_count = 0;
+    pthread_mutex_lock(&g_lock);
+    if (g_installed) {
+        pthread_mutex_unlock(&g_lock);
+        return g_hook_count;
+    }
 
     snprintf(g_prefix_data[0], sizeof(g_prefix_data[0]), "/data/user/0/%s", target_package);
     snprintf(g_prefix_data[1], sizeof(g_prefix_data[1]), "/data/data/%s", target_package);
     snprintf(g_prefix_data[2], sizeof(g_prefix_data[2]), "/data/user_de/0/%s", target_package);
-    snprintf(g_prefix_data[3], sizeof(g_prefix_data[3]),
-             "/storage/emulated/0/Android/data/%s", target_package);
     snprintf(g_prefix_ext[0], sizeof(g_prefix_ext[0]), "/sdcard/Android/data/%s", target_package);
     snprintf(g_prefix_ext[1], sizeof(g_prefix_ext[1]),
              "/storage/emulated/0/Android/data/%s", target_package);
@@ -325,18 +384,28 @@ int vfs_install(const char *target_package,
     snprintf(g_virtual_ext, sizeof(g_virtual_ext), "%s",
              virtual_external_dir ? virtual_external_dir : virtual_data_dir);
 
-    real_open = (fn_open) dlsym(RTLD_NEXT, "open");
-    real_openat = (fn_openat) dlsym(RTLD_NEXT, "openat");
-    real_fopen = (fn_fopen) dlsym(RTLD_NEXT, "fopen");
-    real_access = (fn_access) dlsym(RTLD_NEXT, "access");
-    real_stat = (fn_stat) dlsym(RTLD_NEXT, "stat");
-    real_lstat = (fn_stat) dlsym(RTLD_NEXT, "lstat");
-    real_mkdir = (fn_mkdir) dlsym(RTLD_NEXT, "mkdir");
-    real_unlink = (fn_unlink) dlsym(RTLD_NEXT, "unlink");
-    real_rmdir = (fn_rmdir) dlsym(RTLD_NEXT, "rmdir");
-    real_rename = (fn_rename) dlsym(RTLD_NEXT, "rename");
-    if (!real_open || !real_openat || !real_fopen || !real_stat) return 0;
+    void *libc = dlopen("libc.so", RTLD_NOW | RTLD_NOLOAD);
+    void *syms = libc ? libc : RTLD_NEXT;
+    real_open = (fn_open) dlsym(syms, "open");
+    real_openat = (fn_openat) dlsym(syms, "openat");
+    real_fopen = (fn_fopen) dlsym(syms, "fopen");
+    real_access = (fn_access) dlsym(syms, "access");
+    real_stat = (fn_stat) dlsym(syms, "stat");
+    real_lstat = (fn_stat) dlsym(syms, "lstat");
+    real_mkdir = (fn_mkdir) dlsym(syms, "mkdir");
+    real_unlink = (fn_unlink) dlsym(syms, "unlink");
+    real_rmdir = (fn_rmdir) dlsym(syms, "rmdir");
+    real_rename = (fn_rename) dlsym(syms, "rename");
+    if (!real_open || !real_openat || !real_fopen || !real_access ||
+        !real_stat || !real_lstat || !real_mkdir || !real_unlink ||
+        !real_rmdir || !real_rename) {
+        pthread_mutex_unlock(&g_lock);
+        return 0;
+    }
 
     dl_iterate_phdr(on_phdr, NULL);
-    return g_hook_count;
+    g_installed = 1;
+    int count = g_hook_count;
+    pthread_mutex_unlock(&g_lock);
+    return count;
 }

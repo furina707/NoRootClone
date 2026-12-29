@@ -21,6 +21,7 @@ public final class HiddenApi {
     private HiddenApi() {}
 
     public static void unseal() {
+        if (android.os.Build.VERSION.SDK_INT < 28) return; // Android 8 无隐藏 API 反射限制
         if (loaded) {
             try {
                 unsealNative();

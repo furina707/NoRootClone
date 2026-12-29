@@ -43,7 +43,9 @@ public final class Reflect {
                 return;
             } catch (NoSuchFieldException ignored) {
                 c = c.getSuperclass();
-            } catch (IllegalAccessException ignored) {
+            } catch (IllegalAccessException | RuntimeException e) {
+                com.furina.norootclone.manager.LogCollector.w("Reflect",
+                        "无法写入字段 " + name + ": " + e.getMessage());
                 return;
             }
         }
@@ -58,7 +60,7 @@ public final class Reflect {
                 return f.get(target);
             } catch (NoSuchFieldException ignored) {
                 c = c.getSuperclass();
-            } catch (IllegalAccessException ignored) {
+            } catch (IllegalAccessException | RuntimeException ignored) {
                 return null;
             }
         }

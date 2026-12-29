@@ -124,7 +124,7 @@ public class SandboxContext extends ContextWrapper {
     @Override
     public SharedPreferences getSharedPreferences(String name, int mode) {
         File prefs = ensure(new File(virtualDataDir, "shared_prefs"));
-        return new XmlSharedPreferences(new File(prefs, name + ".xml"), mode);
+        return XmlSharedPreferences.get(new File(prefs, name + ".xml"), mode);
     }
 
     @Override
@@ -224,34 +224,42 @@ public class SandboxContext extends ContextWrapper {
     @Override
     public Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter) {
         if (receiver != null && filter != null && targetPackage != null) {
+            String key = broadcastKey();
             synchronized (LOCAL_RECEIVERS) {
-                LOCAL_RECEIVERS.computeIfAbsent(targetPackage, k -> new LinkedHashMap<>())
+                LOCAL_RECEIVERS.computeIfAbsent(key, k -> new LinkedHashMap<>())
                         .put(receiver, filter);
             }
         }
-        return super.registerReceiver(receiver, filter);
+        // 不调用 super.registerReceiver：目标接收器未在系统注册，且避免本地总线双重投递
+        return null;
     }
 
     @Override
     public void unregisterReceiver(BroadcastReceiver receiver) {
         if (receiver != null && targetPackage != null) {
             synchronized (LOCAL_RECEIVERS) {
-                Map<BroadcastReceiver, IntentFilter> map = LOCAL_RECEIVERS.get(targetPackage);
+                Map<BroadcastReceiver, IntentFilter> map = LOCAL_RECEIVERS.get(broadcastKey());
                 if (map != null) map.remove(receiver);
             }
         }
-        super.unregisterReceiver(receiver);
+    }
+
+    private static String broadcastKey() {
+        CloneInstance inst = SandboxCore.getCurrentInstance();
+        return inst == null ? "default" : inst.id;
     }
 
     private void deliverLocalBroadcast(Intent intent) {
         if (intent == null || targetPackage == null) return;
         List<BroadcastReceiver> matched = new ArrayList<>();
         synchronized (LOCAL_RECEIVERS) {
-            Map<BroadcastReceiver, IntentFilter> map = LOCAL_RECEIVERS.get(targetPackage);
+            Map<BroadcastReceiver, IntentFilter> map = LOCAL_RECEIVERS.get(broadcastKey());
             if (map != null) {
                 for (Map.Entry<BroadcastReceiver, IntentFilter> e : map.entrySet()) {
-                    if (e.getValue().matchAction(intent.getAction())
-                            || matchAnyCategory(e.getValue(), intent)) {
+                    IntentFilter f = e.getValue();
+                    if (f.match(intent.getAction(), intent.getType(),
+                            intent.getData() == null ? null : intent.getData().getScheme(),
+                            intent.getData(), intent.getCategories()) > 0) {
                         matched.add(e.getKey());
                     }
                 }
@@ -264,13 +272,6 @@ public class SandboxContext extends ContextWrapper {
                 LogCollector.w(TAG, "本地广播分发失败: " + t.getMessage());
             }
         }
-    }
-
-    private static boolean matchAnyCategory(IntentFilter filter, Intent intent) {
-        java.util.Set<String> cats = intent.getCategories();
-        if (cats == null) return false;
-        for (String c : cats) if (filter.hasCategory(c)) return true;
-        return false;
     }
 
     @Override

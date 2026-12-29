@@ -24,10 +24,15 @@ public final class DexInjector {
     private DexInjector() {}
 
     public static ClassLoader inject(Context host, String[] apkPaths, String nativeDir) {
+        return inject(host, apkPaths, new File(nativeDir, "dex_opt").getAbsolutePath(), nativeDir);
+    }
+
+    public static ClassLoader inject(Context host, String[] apkPaths,
+                                     String optDirPath, String nativeDir) {
         if (apkPaths == null || apkPaths.length == 0) {
             throw new IllegalArgumentException("没有可注入的 APK");
         }
-        File optDir = new File(nativeDir, "dex_opt");
+        File optDir = new File(optDirPath);
         if (!optDir.exists()) {
             //noinspection ResultOfMethodCallIgnored
             optDir.mkdirs();
@@ -41,30 +46,11 @@ public final class DexInjector {
 
         ClassLoader hostCl = host.getClassLoader();
         DexClassLoader targetCl = new DexClassLoader(
-                classPath.toString(), optDir.getAbsolutePath(), nativeDir, hostCl);
+                classPath.toString(), optDirPath, nativeDir, hostCl);
 
-        try {
-            Field pathListField = BaseDexClassLoader.class.getDeclaredField("pathList");
-            pathListField.setAccessible(true);
-            Object hostPathList = pathListField.get(hostCl);
-            Object targetPathList = pathListField.get(targetCl);
-            if (hostPathList != null && targetPathList != null) {
-                Field dexElements = hostPathList.getClass().getDeclaredField("dexElements");
-                dexElements.setAccessible(true);
-                Object[] hostArr = (Object[]) dexElements.get(hostPathList);
-                Object[] targetArr = (Object[]) dexElements.get(targetPathList);
-                Object[] merged = (Object[]) Array.newInstance(
-                        hostArr.getClass().getComponentType(),
-                        hostArr.length + targetArr.length);
-                System.arraycopy(targetArr, 0, merged, 0, targetArr.length);
-                System.arraycopy(hostArr, 0, merged, targetArr.length, hostArr.length);
-                dexElements.set(hostPathList, merged);
-                LogCollector.i(TAG, "已合并 Dex Elements: " + targetArr.length
-                        + " 个目标 + " + hostArr.length + " 个宿主");
-            }
-        } catch (Throwable t) {
-            LogCollector.e(TAG, "合并 Dex 失败，尝试使用独立 ClassLoader", t);
-        }
+        // 使用独立 DexClassLoader 加载目标 APK：不向宿主 PathClassLoader 前插目标 dex，
+        // 避免目标 APK 中的同名类覆盖宿主引擎类，也避免多实例反复启动导致类残留与串数据。
+        LogCollector.i(TAG, "已创建独立目标 ClassLoader: " + apkPaths.length + " 个 APK");
 
         // 挂载目标资源路径
         try {
@@ -108,6 +94,11 @@ public final class DexInjector {
         ApplicationInfo ai = pi.applicationInfo;
         ai.sourceDir = baseApk;
         ai.publicSourceDir = baseApk;
+        File apkFile = new File(baseApk);
+        // clones/<id>/apk/base.apk -> clones/<id>/lib/<abi>
+        File libDir = new File(apkFile.getParentFile().getParentFile(), "lib");
+        ai.nativeLibraryDir = libDir.getAbsolutePath();
+        ai.legacyNativeLibraryDir = ai.nativeLibraryDir;
         return ai;
     }
 }

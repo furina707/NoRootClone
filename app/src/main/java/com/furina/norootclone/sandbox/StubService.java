@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.os.IBinder;
 
 import com.furina.norootclone.manager.LogCollector;
+import com.furina.norootclone.model.CloneInstance;
 
 /** 槽位 Service 桩：实例化并代理目标 APK 中对应 Service 的生命周期。 */
 public class StubService extends Service {
@@ -14,11 +15,26 @@ public class StubService extends Service {
     private Service target;
     private String targetClass;
 
+    private Intent restoreIntent(Intent src) {
+        if (src == null || targetClass == null) return src;
+        CloneInstance inst = SandboxCore.getCurrentInstance();
+        if (inst == null) return src;
+        Intent clean = new Intent(src);
+        clean.setComponent(new android.content.ComponentName(inst.targetPackage, targetClass));
+        clean.removeExtra(ComponentRouter.EXTRA_TARGET_COMPONENT);
+        clean.removeExtra(ComponentRouter.EXTRA_INSTANCE_ID);
+        clean.removeExtra(ComponentRouter.EXTRA_SLOT);
+        clean.removeExtra(SandboxCore.EXTRA_TARGET_CLASS);
+        return clean;
+    }
+
     private void ensureTarget(Intent intent) {
         if (target != null) return;
         if (intent == null) return;
         String component = intent.getStringExtra(ComponentRouter.EXTRA_TARGET_COMPONENT);
         if (component == null || !component.contains("/")) return;
+        CloneInstance inst = SandboxCore.getCurrentInstance();
+        if (inst == null || !component.startsWith(inst.targetPackage + "/")) return;
         targetClass = component.substring(component.indexOf('/') + 1);
         try {
             ClassLoader cl = SandboxCore.getTargetClassLoader();
@@ -26,10 +42,13 @@ public class StubService extends Service {
             java.lang.reflect.Constructor<?> ctor = cl.loadClass(targetClass).getDeclaredConstructor();
             ctor.setAccessible(true);
             target = (Service) ctor.newInstance();
-            SandboxContext ctx = SandboxCore.createSandboxContext(this);
+            SandboxContext ctx = SandboxCore.createSandboxContext(getBaseContext());
+            if (ctx == null) return;
+            SandboxCore.attachVirtualApplication(ctx);
             Reflect.setField(target, ContextWrapper.class, "mBase", ctx);
             Reflect.setField(target, Service.class, "mApplication",
-                    SandboxCore.getVirtualApplication());
+                    SandboxCore.getVirtualApplication() != null
+                            ? SandboxCore.getVirtualApplication() : getApplication());
             Reflect.call(target, "onCreate", new Class<?>[0]);
             LogCollector.i(TAG, "已代理 Service: " + targetClass);
         } catch (Throwable t) {
@@ -43,7 +62,8 @@ public class StubService extends Service {
         if (target != null) {
             try {
                 Object r = Reflect.call(target, "onStartCommand",
-                        new Class<?>[]{Intent.class, int.class, int.class}, intent, flags, startId);
+                        new Class<?>[]{Intent.class, int.class, int.class},
+                        restoreIntent(intent), flags, startId);
                 if (r instanceof Integer) return (Integer) r;
             } catch (Throwable t) {
                 LogCollector.e(TAG, "代理 onStartCommand 失败", t);
@@ -58,7 +78,7 @@ public class StubService extends Service {
         if (target != null) {
             try {
                 return (IBinder) Reflect.call(target, "onBind",
-                        new Class<?>[]{Intent.class}, intent);
+                        new Class<?>[]{Intent.class}, restoreIntent(intent));
             } catch (Throwable t) {
                 LogCollector.e(TAG, "代理 onBind 失败", t);
             }
@@ -71,7 +91,7 @@ public class StubService extends Service {
         if (target != null) {
             try {
                 Object r = Reflect.call(target, "onUnbind",
-                        new Class<?>[]{Intent.class}, intent);
+                        new Class<?>[]{Intent.class}, restoreIntent(intent));
                 if (r instanceof Boolean) return (Boolean) r;
             } catch (Throwable ignored) {
             }

@@ -29,18 +29,16 @@ public final class SlotRuntime {
         } else {
             try {
                 byte[] data = readFile("/proc/self/cmdline");
-                name = new String(data, "UTF-8").trim();
+                // /proc/self/cmdline 以 NUL 结尾，必须按第一个 \0 截断
+                int nul = 0;
+                while (nul < data.length && data[nul] != 0) nul++;
+                name = new String(data, 0, nul, "UTF-8");
             } catch (Throwable ignored) {
             }
         }
-        int idx = name.lastIndexOf(":p");
-        if (idx < 0) return -1;
-        try {
-            int slot = Integer.parseInt(name.substring(idx + 2));
-            return slot >= 0 && slot < ComponentRouter.SLOT_COUNT ? slot : -1;
-        } catch (NumberFormatException e) {
-            return -1;
-        }
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile(":p([0-3])$").matcher(name);
+        return m.find() ? Integer.parseInt(m.group(1)) : -1;
     }
 
     private static byte[] readFile(String path) throws Exception {
@@ -57,6 +55,12 @@ public final class SlotRuntime {
     public static void bindSlot(int slot, CloneInstance instance) {
         Context ctx = SandboxCore.getHostContext();
         if (ctx == null || instance == null) return;
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String existing = prefs.getString("id_" + slot, null);
+        if (existing != null && !existing.equals(instance.id)) {
+            throw new IllegalStateException("槽位 :p" + slot + " 正被另一分身 (" + existing
+                    + ") 占用，请先关闭该分身后再启动");
+        }
         SharedPreferences.Editor ed = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
         ed.putString("id_" + slot, instance.id);
         ed.putString("pkg_" + slot, instance.targetPackage);

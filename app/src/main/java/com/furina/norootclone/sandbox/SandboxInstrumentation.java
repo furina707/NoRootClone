@@ -144,7 +144,7 @@ public class SandboxInstrumentation extends Instrumentation {
             NoSuchMethodException, java.lang.reflect.InvocationTargetException {
         String targetClass = PENDING_TARGET.get();
         PENDING_TARGET.remove();
-        if (targetClass != null && StubActivity.class.getName().equals(className)) {
+        if (targetClass != null && isStubActivity(className)) {
             ClassLoader targetCl = SandboxCore.getTargetClassLoader();
             LogCollector.i(TAG, "占坑还原(API 26/27): " + className + " -> " + targetClass);
             return (Activity) (targetCl != null ? targetCl : cl).loadClass(targetClass)
@@ -154,20 +154,20 @@ public class SandboxInstrumentation extends Instrumentation {
     }
 
     /**
-     * 全量启动路由：目标应用内部 startActivity 到未在本宿主 Manifest 声明的组件时，
-     * 统一改写为占坑 StubActivity，再由 newActivity 还原为真实组件。
+     * 全量启动路由：平台 Instrumentation.execStartActivity 返回值为 ActivityResult（非 int），
+     * 返回类型必须一致才能构成运行时覆写。
      */
-    public int execStartActivity(Context who, IBinder contextThread, IBinder token,
-                                 Activity target, Intent intent, int requestCode) {
+    public Instrumentation.ActivityResult execStartActivity(Context who, IBinder contextThread,
+            IBinder token, Activity target, Intent intent, int requestCode) {
         routeIntent(intent);
-        return invokeOriginalExec(who, contextThread, token, target, intent, requestCode, null);
+        return invokeOriginalExec(who, contextThread, token, target, intent, requestCode, false, null);
     }
 
-    /** Android 14 常用重载（隐藏 API，SDK 中不声明，运行时虚表匹配）。 */
-    public int execStartActivity(Context who, IBinder contextThread, IBinder token,
-                                 Activity target, Intent intent, int requestCode, Bundle options) {
+    /** Android 8–14 的 7 参重载（Activity.startActivityForResult 实际调用）。 */
+    public Instrumentation.ActivityResult execStartActivity(Context who, IBinder contextThread,
+            IBinder token, Activity target, Intent intent, int requestCode, Bundle options) {
         routeIntent(intent);
-        return invokeOriginalExec(who, contextThread, token, target, intent, requestCode, options);
+        return invokeOriginalExec(who, contextThread, token, target, intent, requestCode, true, options);
     }
 
     private void routeIntent(Intent intent) {
@@ -194,19 +194,20 @@ public class SandboxInstrumentation extends Instrumentation {
         return ctx == null ? "com.furina.norootclone" : ctx.getPackageName();
     }
 
-    private int invokeOriginalExec(Context who, IBinder contextThread, IBinder token,
-                                   Activity target, Intent intent, int requestCode, Bundle options) {
+    private Instrumentation.ActivityResult invokeOriginalExec(Context who, IBinder contextThread,
+            IBinder token, Activity target, Intent intent, int requestCode,
+            boolean withOptions, Bundle options) {
         try {
-            Class<?>[] types = options == null
+            Class<?>[] types = !withOptions
                     ? new Class<?>[]{Context.class, IBinder.class, IBinder.class,
                     Activity.class, Intent.class, int.class}
                     : new Class<?>[]{Context.class, IBinder.class, IBinder.class,
                     Activity.class, Intent.class, int.class, Bundle.class};
-            Object[] args = options == null
+            Object[] args = !withOptions
                     ? new Object[]{who, contextThread, token, target, intent, requestCode}
                     : new Object[]{who, contextThread, token, target, intent, requestCode, options};
             java.lang.reflect.Method m = Instrumentation.class.getDeclaredMethod("execStartActivity", types);
-            return (Integer) m.invoke(original, args);
+            return (Instrumentation.ActivityResult) m.invoke(original, args);
         } catch (java.lang.reflect.InvocationTargetException e) {
             Throwable cause = e.getCause();
             if (cause instanceof RuntimeException) throw (RuntimeException) cause;
@@ -214,7 +215,7 @@ public class SandboxInstrumentation extends Instrumentation {
             throw new RuntimeException(cause);
         } catch (Throwable t) {
             LogCollector.e(TAG, "调用原始 execStartActivity 失败", t);
-            return android.app.Activity.RESULT_CANCELED;
+            return null;
         }
     }
 
@@ -244,7 +245,14 @@ public class SandboxInstrumentation extends Instrumentation {
         intent.setComponent(new ComponentName(instance.targetPackage, targetClass));
         activity.setIntent(intent);
 
-        SandboxContext sandboxContext = SandboxCore.createSandboxContext(activity);
+        // 关键：SandboxContext 必须包装原始 ContextImpl，而不是 Activity 本身，
+        // 否则 activity.mBase -> SandboxContext.mBase -> activity 形成循环引用，
+        // 任何 super 委派（getSystemService/startActivity 等）都会栈溢出。
+        Context originalBase = activity.getBaseContext();
+        if (originalBase == null) return;
+        SandboxContext sandboxContext = SandboxCore.createSandboxContext(
+                originalBase);
+        if (sandboxContext == null) return;
         setBaseContext(activity, sandboxContext);
         SandboxCore.attachVirtualApplication(sandboxContext);
         setApplication(activity);

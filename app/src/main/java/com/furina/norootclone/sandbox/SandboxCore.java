@@ -21,12 +21,12 @@ public final class SandboxCore {
     public static final String EXTRA_TARGET_CLASS = "nrc.target_class";
 
     private static final String TAG = "SandboxCore";
-    private static CloneInstance currentInstance;
-    private static Context hostContext;
-    private static ClassLoader targetClassLoader;
-    private static Resources targetResources;
-    private static PackageInfo targetPackageInfo;
-    private static Application virtualApplication;
+    private static volatile CloneInstance currentInstance;
+    private static volatile Context hostContext;
+    private static volatile ClassLoader targetClassLoader;
+    private static volatile Resources targetResources;
+    private static volatile PackageInfo targetPackageInfo;
+    private static volatile Application virtualApplication;
 
     private SandboxCore() {}
 
@@ -46,11 +46,15 @@ public final class SandboxCore {
         currentInstance = instance;
         hostContext = host.getApplicationContext();
         virtualApplication = null;
+        targetClassLoader = null;
+        targetResources = null;
+        targetPackageInfo = null;
 
         prepareEnvironment(host, instance);
 
-        // 解析目标组件所在进程并映射到宿主槽位
-        int slot = ComponentRouter.slotForProcess(targetPackageInfo, null);
+        // 按入口 Activity 实际声明的进程映射槽位，与 ComponentRouter.routeActivity 保持一致
+        int slot = ComponentRouter.slotForProcess(targetPackageInfo,
+                ComponentRouter.resolveTargetProcess(targetPackageInfo, instance.launchActivity));
         SlotRuntime.bindSlot(slot, instance);
 
         // 通过 Manifest 中声明的 StubActivity_p0_x 拉起真实入口
@@ -77,8 +81,16 @@ public final class SandboxCore {
         currentInstance = instance;
         hostContext = app.getApplicationContext();
         virtualApplication = null;
+        targetClassLoader = null;
+        targetResources = null;
+        targetPackageInfo = null;
         prepareEnvironment(app, instance);
         SandboxInstrumentation.install(app);
+        Context base = app.getBaseContext();
+        if (base != null) {
+            SandboxContext ctx = createSandboxContext(base);
+            if (ctx != null) attachVirtualApplication(ctx);
+        }
         LogCollector.i(TAG, "槽位环境装配完成 :p" + slot + " -> " + instance.targetPackage);
     }
 
@@ -93,9 +105,14 @@ public final class SandboxCore {
                 virtualData.getAbsolutePath(), virtualExternal.getAbsolutePath());
 
         File dexOptDir = new File(hostFiles, "clones/" + instance.id + "/dex_opt");
+        File libDir = new File(hostFiles, "clones/" + instance.id + "/lib");
         if (!dexOptDir.exists()) {
             //noinspection ResultOfMethodCallIgnored
             dexOptDir.mkdirs();
+        }
+        if (!libDir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            libDir.mkdirs();
         }
 
         for (String apk : instance.apkPaths) {
@@ -104,7 +121,8 @@ public final class SandboxCore {
             new File(apk).setReadOnly();
         }
         targetPackageInfo = DexInjector.parsePackageInfo(host, instance.apkPaths[0]);
-        targetClassLoader = DexInjector.inject(host, instance.apkPaths, dexOptDir.getAbsolutePath());
+        targetClassLoader = DexInjector.inject(host, instance.apkPaths,
+                dexOptDir.getAbsolutePath(), libDir.getAbsolutePath());
     }
 
     public static SandboxContext createSandboxContext(Context base) {
@@ -112,6 +130,7 @@ public final class SandboxCore {
         if (instance == null) return null;
         ApplicationInfo appInfo = DexInjector.parseApplicationInfo(targetPackageInfo, getBaseApk());
         if (appInfo != null) {
+            appInfo = new ApplicationInfo(appInfo);
             appInfo.dataDir = instance.getVirtualDataDir(base.getFilesDir()).getAbsolutePath();
         }
         return new SandboxContext(
@@ -140,9 +159,14 @@ public final class SandboxCore {
             ctor.setAccessible(true);
             Application app = (Application) ctor.newInstance();
             Reflect.call(app, "attach", new Class<?>[]{Context.class}, context);
-            inst.callApplicationOnCreate(app);
             virtualApplication = app;
             LogCollector.i(TAG, "目标 Application 已创建: " + targetName);
+            try {
+                inst.callApplicationOnCreate(app);
+                LogCollector.i(TAG, "目标 Application.onCreate 已完成: " + targetName);
+            } catch (Throwable t) {
+                LogCollector.w(TAG, "目标 Application.onCreate 异常(继续运行): " + t.getMessage());
+            }
         } catch (Throwable t) {
             LogCollector.w(TAG, "沿用宿主 Application: " + t.getMessage());
         }

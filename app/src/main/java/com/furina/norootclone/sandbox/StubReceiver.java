@@ -20,6 +20,7 @@ public class StubReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         try {
+            SlotRuntime.ensureSlotInit(context);
             if (target == null) {
                 String className = intent == null ? null
                         : intent.getStringExtra(ComponentRouter.EXTRA_TARGET_COMPONENT);
@@ -33,8 +34,16 @@ public class StubReceiver extends BroadcastReceiver {
                 ctor.setAccessible(true);
                 target = (BroadcastReceiver) ctor.newInstance();
             }
-            SandboxContext sandbox = SandboxCore.createSandboxContext(context);
-            target.onReceive(sandbox != null ? sandbox : context, intent);
+            Context base = context instanceof android.content.ContextWrapper
+                    ? context.getBaseContext() : context;
+            SandboxContext sandbox = SandboxCore.createSandboxContext(base);
+            if (sandbox == null) return;
+            SandboxCore.attachVirtualApplication(sandbox);
+            Intent clean = new Intent(intent);
+            clean.removeExtra(ComponentRouter.EXTRA_TARGET_COMPONENT);
+            clean.removeExtra(ComponentRouter.EXTRA_INSTANCE_ID);
+            clean.removeExtra(ComponentRouter.EXTRA_SLOT);
+            target.onReceive(sandbox, clean);
         } catch (Throwable t) {
             LogCollector.e(TAG, "代理 Receiver 失败", t);
         }

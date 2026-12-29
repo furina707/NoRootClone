@@ -19,11 +19,22 @@ import java.util.Set;
  * 不依赖系统 ContextImpl 的固定数据目录。
  */
 public class XmlSharedPreferences implements SharedPreferences {
+    private static final Map<String, XmlSharedPreferences> CACHE = new LinkedHashMap<>();
     private final File file;
     private final Object lock = new Object();
     private final Map<String, Object> values = new HashMap<>();
 
-    public XmlSharedPreferences(File file, int mode) {
+    public static synchronized XmlSharedPreferences get(File file, int mode) {
+        String key = file.getAbsolutePath();
+        XmlSharedPreferences prefs = CACHE.get(key);
+        if (prefs == null) {
+            prefs = new XmlSharedPreferences(file, mode);
+            CACHE.put(key, prefs);
+        }
+        return prefs;
+    }
+
+    private XmlSharedPreferences(File file, int mode) {
         this.file = file;
         load();
     }
@@ -57,7 +68,10 @@ public class XmlSharedPreferences implements SharedPreferences {
                     } else if (type == XmlPullParser.START_TAG && "set".equals(parser.getName())) {
                         name = parser.getAttributeValue(null, "name");
                         Set<String> set = new HashSet<>();
-                        while (parser.next() != XmlPullParser.END_TAG) {
+                        int ev;
+                        while ((ev = parser.next()) != XmlPullParser.END_DOCUMENT
+                                && !(ev == XmlPullParser.END_TAG
+                                && "set".equals(parser.getName()))) {
                             if (parser.getEventType() == XmlPullParser.START_TAG
                                     && "item".equals(parser.getName())) {
                                 set.add(parser.nextText());
@@ -72,16 +86,28 @@ public class XmlSharedPreferences implements SharedPreferences {
         }
     }
 
-    private void flush() {
+    private boolean flush() {
         synchronized (lock) {
+            File tmp = new File(file.getParentFile(), file.getName() + ".tmp");
             try {
                 XmlSerializer serializer = Xml.newSerializer();
-                try (FileOutputStream out = new FileOutputStream(file)) {
+                try (FileOutputStream out = new FileOutputStream(tmp)) {
                     serializer.setOutput(out, "UTF-8");
                     serializer.startDocument("UTF-8", true);
                     serializer.startTag(null, "map");
                     for (Map.Entry<String, Object> e : values.entrySet()) {
                         Object v = e.getValue();
+                        if (v instanceof Set) {
+                            serializer.startTag(null, "set");
+                            serializer.attribute(null, "name", e.getKey());
+                            for (String item : (Set<String>) v) {
+                                serializer.startTag(null, "item");
+                                serializer.text(item);
+                                serializer.endTag(null, "item");
+                            }
+                            serializer.endTag(null, "set");
+                            continue;
+                        }
                         String tag = null;
                         String attr = null;
                         if (v instanceof String) {
@@ -113,7 +139,11 @@ public class XmlSharedPreferences implements SharedPreferences {
                     serializer.endDocument();
                     serializer.flush();
                 }
+                return tmp.renameTo(file) || (file.delete() && tmp.renameTo(file));
             } catch (Throwable ignored) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+                return false;
             }
         }
     }
@@ -247,8 +277,7 @@ public class XmlSharedPreferences implements SharedPreferences {
 
         @Override
         public boolean commit() {
-            apply();
-            return true;
+            return flush();
         }
 
         @Override

@@ -43,10 +43,22 @@ public final class ComponentRouter {
         if (pi.providers != null) {
             for (ProviderInfo p : pi.providers) add(map, defaultProc, p.processName);
         }
-        if (pi.receivers != null) {
-            for (ActivityInfo r : pi.receivers) add(map, defaultProc, r.processName);
+            if (pi.receivers != null) {
+                for (ActivityInfo r : pi.receivers) add(map, defaultProc, r.processName);
+            }
+        if (map.size() > SLOT_COUNT) {
+            com.furina.norootclone.manager.LogCollector.w(ComponentRouter.class.getSimpleName(),
+                    "目标应用独立进程数(" + map.size() + ")超过槽位数(" + SLOT_COUNT
+                            + ")，超出部分将折叠到最后一个槽位");
         }
-        return map;
+        // 按进程名字典序重新编号，保证跨 ROM/版本的确定性映射
+        List<String> sorted = new ArrayList<>(map.keySet());
+        Collections.sort(sorted);
+        Map<String, Integer> deterministic = new LinkedHashMap<>();
+        for (int i = 0; i < sorted.size(); i++) {
+            deterministic.put(sorted.get(i), Math.min(i, SLOT_COUNT - 1));
+        }
+        return deterministic;
     }
 
     private static void add(Map<String, Integer> map, String defaultProc, String processName) {
@@ -86,7 +98,7 @@ public final class ComponentRouter {
     }
 
     public static int componentStubIndex(String className) {
-        return className == null ? 0 : Math.abs(className.hashCode());
+        return className == null ? 0 : (className.hashCode() & 0x7fffffff);
     }
 
     public static String resolveTargetProcess(PackageInfo pi, String componentClass) {
