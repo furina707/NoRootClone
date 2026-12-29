@@ -110,23 +110,26 @@ public class SandboxInstrumentation extends Instrumentation {
 
     @Override
     public Activity newActivity(ClassLoader cl, String className, Intent intent)
-            throws InstantiationException, IllegalAccessException, ClassNotFoundException,
-            NoSuchMethodException, java.lang.reflect.InvocationTargetException {
+            throws InstantiationException, IllegalAccessException, ClassNotFoundException {
         String targetClass = intent == null ? null
                 : intent.getStringExtra(SandboxCore.EXTRA_TARGET_CLASS);
-        if (targetClass != null && isStubActivity(className)) {
-            ClassLoader targetCl = SandboxCore.getTargetClassLoader();
-            PENDING_TARGET.remove();
-            LogCollector.i(TAG, "占坑还原: " + className + " -> " + targetClass);
-            ClassLoader loader = targetCl != null ? targetCl : cl;
-            java.lang.reflect.Constructor<?> ctor = loader.loadClass(targetClass)
-                    .getDeclaredConstructor();
+        try {
+            if (targetClass != null && isStubActivity(className)) {
+                ClassLoader targetCl = SandboxCore.getTargetClassLoader();
+                PENDING_TARGET.remove();
+                LogCollector.i(TAG, "占坑还原: " + className + " -> " + targetClass);
+                ClassLoader loader = targetCl != null ? targetCl : cl;
+                java.lang.reflect.Constructor<?> ctor = loader.loadClass(targetClass)
+                        .getDeclaredConstructor();
+                ctor.setAccessible(true);
+                return (Activity) ctor.newInstance();
+            }
+            java.lang.reflect.Constructor<?> ctor = cl.loadClass(className).getDeclaredConstructor();
             ctor.setAccessible(true);
             return (Activity) ctor.newInstance();
+        } catch (NoSuchMethodException | java.lang.reflect.InvocationTargetException e) {
+            throw new RuntimeException(e);
         }
-        java.lang.reflect.Constructor<?> ctor = cl.loadClass(className).getDeclaredConstructor();
-        ctor.setAccessible(true);
-        return (Activity) ctor.newInstance();
     }
 
     public static boolean isStubActivity(String className) {
