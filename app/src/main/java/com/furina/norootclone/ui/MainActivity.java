@@ -53,20 +53,33 @@ public class MainActivity extends Activity {
         refresh();
 
         // 支持 adb/桌面快捷方式直接启动指定实例：--es launch_id <实例ID>
-        String launchId = getIntent().getStringExtra("launch_id");
-        if (launchId != null) {
-            for (CloneInstance c : instances) {
-                if (launchId.equals(c.id)) {
-                    launch(c);
-                    break;
-                }
+        launchFromIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        launchFromIntent(intent);
+    }
+
+    private void launchFromIntent(Intent intent) {
+        if (intent == null) return;
+        String launchId = intent.getStringExtra("launch_id");
+        if (launchId == null) return;
+        for (CloneInstance c : instances) {
+            if (launchId.equals(c.id)) {
+                launch(c);
+                return;
             }
         }
+        showError("找不到分身实例", new IllegalStateException("实例 ID: " + launchId));
     }
 
     private void refresh() {
         emptyHint.setVisibility(instances.isEmpty() ? View.VISIBLE : View.GONE);
         adapter.notifyDataSetChanged();
+        updateShortcuts();
     }
 
     private void showAppPicker() {
@@ -120,8 +133,75 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle(instance.label)
                 .setMessage(info)
+                .setNeutralButton("添加到桌面", (d, w) -> pinShortcut(instance))
                 .setPositiveButton(android.R.string.ok, null)
                 .show();
+    }
+
+    /** 在桌面创建固定快捷方式，点击后直接启动对应分身（Android 8+ 免 root/免 ADB）。 */
+    private void pinShortcut(CloneInstance instance) {
+        if (android.os.Build.VERSION.SDK_INT < 26) {
+            Toast.makeText(this, "需要 Android 8.0 及以上", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        android.content.pm.ShortcutManager sm = getSystemService(
+                android.content.pm.ShortcutManager.class);
+        if (sm == null || !sm.isRequestPinShortcutSupported()) {
+            Toast.makeText(this, "当前桌面不支持固定快捷方式", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        android.content.pm.ShortcutInfo info = buildShortcut(instance);
+        sm.requestPinShortcut(info, null);
+        Toast.makeText(this, "已请求在桌面创建 [" + instance.label + "] 分身图标",
+                Toast.LENGTH_SHORT).show();
+    }
+
+    /** 长按宿主应用图标时展示所有分身入口（动态快捷方式）。 */
+    private void updateShortcuts() {
+        if (android.os.Build.VERSION.SDK_INT < 25) return;
+        android.content.pm.ShortcutManager sm = getSystemService(
+                android.content.pm.ShortcutManager.class);
+        if (sm == null) return;
+        try {
+            List<android.content.pm.ShortcutInfo> list = new ArrayList<>();
+            int max = sm.getMaxShortcutCountPerActivity();
+            for (CloneInstance c : instances) {
+                if (list.size() >= max) break;
+                list.add(buildShortcut(c));
+            }
+            sm.setDynamicShortcuts(list);
+        } catch (Throwable t) {
+            LogCollector.w(TAG, "更新动态快捷方式失败: " + t.getMessage());
+        }
+    }
+
+    private android.content.pm.ShortcutInfo buildShortcut(CloneInstance instance) {
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.setAction("com.furina.norootclone.LAUNCH_CLONE");
+        intent.putExtra("launch_id", instance.id);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+
+        android.graphics.drawable.Icon icon;
+        try {
+            android.graphics.drawable.Drawable d = getPackageManager()
+                    .getApplicationInfo(instance.targetPackage, 0).loadIcon(getPackageManager());
+            android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(
+                    d.getIntrinsicWidth(), d.getIntrinsicHeight(),
+                    android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas canvas = new android.graphics.Canvas(bmp);
+            d.setBounds(0, 0, bmp.getWidth(), bmp.getHeight());
+            d.draw(canvas);
+            icon = android.graphics.drawable.Icon.createWithBitmap(bmp);
+        } catch (Throwable t) {
+            icon = android.graphics.drawable.Icon.createWithResource(
+                    this, android.R.drawable.sym_def_app_icon);
+        }
+        return new android.content.pm.ShortcutInfo.Builder(this, "clone_" + instance.id)
+                .setShortLabel(instance.label)
+                .setLongLabel(instance.label + " (分身)")
+                .setIcon(icon)
+                .setIntent(intent)
+                .build();
     }
 
     private void showLogs() {
