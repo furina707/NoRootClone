@@ -298,6 +298,30 @@ public class SandboxInstrumentation extends Instrumentation {
                     LogCollector.w(TAG, "应用目标主题失败: " + t.getMessage());
                 }
             }
+            // 目标 Activity 若为 AppCompatActivity，需要 AppCompat 主题（含 windowActionBar 等属性）
+            if (targetRes != null) {
+                boolean hasCompat = false;
+                int attr = targetRes.getIdentifier("windowActionBar", "attr", instance.targetPackage);
+                if (attr != 0) {
+                    android.content.res.TypedArray ta = activity.getTheme()
+                            .obtainStyledAttributes(new int[]{attr});
+                    hasCompat = ta.hasValue(0);
+                    ta.recycle();
+                }
+                if (!hasCompat) {
+                    int fallback = targetRes.getIdentifier(
+                            "Theme.AppCompat.DayNight.NoActionBar", "style", instance.targetPackage);
+                    if (fallback == 0) fallback = targetRes.getIdentifier(
+                            "Theme.AppCompat.Light.NoActionBar", "style", instance.targetPackage);
+                    if (fallback == 0) fallback = targetRes.getIdentifier(
+                            "Theme.AppCompat", "style", instance.targetPackage);
+                    if (fallback != 0) {
+                        activity.setTheme(fallback);
+                        LogCollector.i(TAG, "已套用 AppCompat 兜底主题: 0x"
+                                + Integer.toHexString(fallback));
+                    }
+                }
+            }
         }
 
         try {
