@@ -208,6 +208,7 @@ public final class ServiceManagerProxy {
                 LogCollector.w(TAG, "无法获取系统服务: " + serviceName);
                 return false;
             }
+            final IBinder rawBinder = raw;
 
             Class<?> iface = null;
             for (String name : descriptors) {
@@ -218,8 +219,7 @@ public final class ServiceManagerProxy {
                 }
             }
             final Class<?> aidlInterface = iface;
-            final Object realService = iface == null ? null
-                    : iface.getMethod("asInterface", IBinder.class).invoke(null, raw);
+            final Object realService = asInterface(iface, rawBinder);
 
             IBinder proxy = (IBinder) Proxy.newProxyInstance(
                     IBinder.class.getClassLoader(),
@@ -242,7 +242,7 @@ public final class ServiceManagerProxy {
                             }
                             return null;
                         }
-                        return method.invoke(raw, args);
+                        return method.invoke(rawBinder, args);
                     });
 
             sCache.put(serviceName, proxy);
@@ -271,6 +271,21 @@ public final class ServiceManagerProxy {
                     .getMethod("getService", String.class).invoke(null, name);
         } catch (Throwable t) {
             return null;
+        }
+    }
+
+    private static Object asInterface(Class<?> iface, IBinder raw) {
+        if (iface == null) return null;
+        try {
+            Class<?> stub = Class.forName(iface.getName() + "$Stub");
+            return stub.getMethod("asInterface", IBinder.class).invoke(null, raw);
+        } catch (Throwable ignored) {
+            try {
+                return iface.getMethod("asInterface", IBinder.class).invoke(null, raw);
+            } catch (Throwable t) {
+                LogCollector.w(TAG, "无法构造真实服务代理: " + iface.getName());
+                return null;
+            }
         }
     }
 }
