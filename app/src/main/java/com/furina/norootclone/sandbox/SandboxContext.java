@@ -2,6 +2,11 @@ package com.furina.norootclone.sandbox;
 
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.res.AssetManager;
@@ -16,6 +21,10 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * 将目标应用所有 Context 级文件路径重定向到分身私有目录，
@@ -23,6 +32,8 @@ import java.io.FileOutputStream;
  */
 public class SandboxContext extends ContextWrapper {
     private static final String TAG = "SandboxContext";
+    private static final Map<String, Map<BroadcastReceiver, IntentFilter>> LOCAL_RECEIVERS =
+            new LinkedHashMap<>();
 
     private final String targetPackage;
     private final ApplicationInfo targetAppInfo;
@@ -173,6 +184,104 @@ public class SandboxContext extends ContextWrapper {
 
     public String getExternalStorageState() {
         return Environment.MEDIA_MOUNTED;
+    }
+
+    // ---- 四大组件路由：Service / Broadcast ----
+
+    private Intent routeServiceIntent(Intent service) {
+        CloneInstance instance = SandboxCore.getCurrentInstance();
+        if (service == null || instance == null) return service;
+        ComponentName cn = service.getComponent();
+        String pkg = cn != null ? cn.getPackageName() : service.getPackage();
+        if (!instance.targetPackage.equals(pkg)) return service;
+        String cls = cn != null ? cn.getClassName() : null;
+        if (cls == null) return service;
+        ComponentName stub = ComponentRouter.routeService(this, instance,
+                SandboxCore.getTargetPackageInfo(), new ComponentName(pkg, cls));
+        service.setComponent(stub);
+        service.setPackage(null);
+        service.putExtra(ComponentRouter.EXTRA_TARGET_COMPONENT, pkg + "/" + cls);
+        service.putExtra(ComponentRouter.EXTRA_INSTANCE_ID, instance.id);
+        return service;
+    }
+
+    @Override
+    public ComponentName startService(Intent service) {
+        return super.startService(routeServiceIntent(service));
+    }
+
+    @Override
+    public boolean stopService(Intent service) {
+        return super.stopService(routeServiceIntent(service));
+    }
+
+    @Override
+    public boolean bindService(Intent service, ServiceConnection conn, int flags) {
+        return super.bindService(routeServiceIntent(service), conn, flags);
+    }
+
+    @Override
+    public Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter) {
+        if (receiver != null && filter != null && targetPackage != null) {
+            synchronized (LOCAL_RECEIVERS) {
+                LOCAL_RECEIVERS.computeIfAbsent(targetPackage, k -> new LinkedHashMap<>())
+                        .put(receiver, filter);
+            }
+        }
+        return super.registerReceiver(receiver, filter);
+    }
+
+    @Override
+    public void unregisterReceiver(BroadcastReceiver receiver) {
+        if (receiver != null && targetPackage != null) {
+            synchronized (LOCAL_RECEIVERS) {
+                Map<BroadcastReceiver, IntentFilter> map = LOCAL_RECEIVERS.get(targetPackage);
+                if (map != null) map.remove(receiver);
+            }
+        }
+        super.unregisterReceiver(receiver);
+    }
+
+    private void deliverLocalBroadcast(Intent intent) {
+        if (intent == null || targetPackage == null) return;
+        List<BroadcastReceiver> matched = new ArrayList<>();
+        synchronized (LOCAL_RECEIVERS) {
+            Map<BroadcastReceiver, IntentFilter> map = LOCAL_RECEIVERS.get(targetPackage);
+            if (map != null) {
+                for (Map.Entry<BroadcastReceiver, IntentFilter> e : map.entrySet()) {
+                    if (e.getValue().matchAction(intent.getAction())
+                            || matchAnyCategory(e.getValue(), intent)) {
+                        matched.add(e.getKey());
+                    }
+                }
+            }
+        }
+        for (BroadcastReceiver r : matched) {
+            try {
+                r.onReceive(this, intent);
+            } catch (Throwable t) {
+                LogCollector.w(TAG, "本地广播分发失败: " + t.getMessage());
+            }
+        }
+    }
+
+    private static boolean matchAnyCategory(IntentFilter filter, Intent intent) {
+        java.util.Set<String> cats = intent.getCategories();
+        if (cats == null) return false;
+        for (String c : cats) if (filter.hasCategory(c)) return true;
+        return false;
+    }
+
+    @Override
+    public void sendBroadcast(Intent intent) {
+        deliverLocalBroadcast(intent);
+        super.sendBroadcast(intent);
+    }
+
+    @Override
+    public void sendBroadcast(Intent intent, String receiverPermission) {
+        deliverLocalBroadcast(intent);
+        super.sendBroadcast(intent, receiverPermission);
     }
 
     private static File ensure(File dir) {

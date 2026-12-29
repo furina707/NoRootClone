@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Application;
 import android.app.Instrumentation;
 import android.content.Context;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
@@ -14,7 +15,7 @@ import com.furina.norootclone.model.CloneInstance;
 
 import java.io.File;
 
-/** 免 root / 免 ADB 分身启动总控：在宿主进程内完成沙箱初始化，再启动占坑 Activity。 */
+/** 免 root / 免 ADB 多进程虚拟化引擎总控。 */
 public final class SandboxCore {
     public static final String EXTRA_INSTANCE_ID = "nrc.instance_id";
     public static final String EXTRA_TARGET_CLASS = "nrc.target_class";
@@ -29,9 +30,9 @@ public final class SandboxCore {
 
     private SandboxCore() {}
 
+    /** 宿主进程：首次启动分身入口（默认落入槽位 :p0）。 */
     public static void launch(Activity host, CloneInstance instance) {
         LogCollector.i(TAG, "启动分身: " + instance.label + " (" + instance.id + ")");
-        // APK 解析、Dex 注入与 dexopt 较重，放到后台线程避免点击后主线程触发输入 ANR
         new Thread(() -> {
             try {
                 launchOnWorker(host, instance);
@@ -46,41 +47,64 @@ public final class SandboxCore {
         hostContext = host.getApplicationContext();
         virtualApplication = null;
 
+        prepareEnvironment(host, instance);
+
+        // 解析目标组件所在进程并映射到宿主槽位
+        int slot = ComponentRouter.slotForProcess(targetPackageInfo, null);
+        SlotRuntime.bindSlot(slot, instance);
+
+        // 通过 Manifest 中声明的 StubActivity_p0_x 拉起真实入口
+        ComponentName stubComponent = ComponentRouter.routeActivity(host, instance,
+                targetPackageInfo,
+                new ComponentName(instance.targetPackage, instance.launchActivity));
+        Intent stub = new Intent().setComponent(stubComponent);
+        stub.putExtra(EXTRA_INSTANCE_ID, instance.id);
+        stub.putExtra(EXTRA_TARGET_CLASS, instance.launchActivity);
+        stub.putExtra(ComponentRouter.EXTRA_TARGET_COMPONENT, instance.targetPackage
+                + "/" + instance.launchActivity);
+        stub.putExtra(ComponentRouter.EXTRA_SLOT, slot);
+        stub.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        host.runOnUiThread(() -> {
+            SandboxInstrumentation.setPendingTargetClass(instance.launchActivity);
+            host.startActivity(stub);
+        });
+        LogCollector.i(TAG, "已发出占坑启动请求(slot :p" + slot + "): "
+                + instance.targetPackage + "/" + instance.launchActivity);
+    }
+
+    /** 槽位子进程 :pN 启动时调用：装配与宿主进程一致的目标 APK 运行环境。 */
+    public static void attachSlotContext(Application app, CloneInstance instance, int slot) {
+        currentInstance = instance;
+        hostContext = app.getApplicationContext();
+        virtualApplication = null;
+        prepareEnvironment(app, instance);
+        SandboxInstrumentation.install(app);
+        LogCollector.i(TAG, "槽位环境装配完成 :p" + slot + " -> " + instance.targetPackage);
+    }
+
+    /** 公共环境准备：隐藏 API、VFS 路径重定向、只读 APK、Dex/资源注入、PackageInfo 解析。 */
+    public static void prepareEnvironment(Context host, CloneInstance instance) {
+        HiddenApi.unseal();
+
         File hostFiles = host.getFilesDir();
+        File virtualData = instance.getVirtualDataDir(hostFiles);
+        File virtualExternal = instance.getVirtualExternalDir(host.getExternalFilesDir(null));
+        VfsRedirect.install(instance.targetPackage,
+                virtualData.getAbsolutePath(), virtualExternal.getAbsolutePath());
+
         File dexOptDir = new File(hostFiles, "clones/" + instance.id + "/dex_opt");
         if (!dexOptDir.exists()) {
             //noinspection ResultOfMethodCallIgnored
             dexOptDir.mkdirs();
         }
 
-        // 1. 隐藏 API 豁免（Android 8 不需要；Android 9/10 纯 Java 反射即可）
-        HiddenApi.unseal();
-
-        // 2. 解析目标 APK 包信息
         for (String apk : instance.apkPaths) {
-            // 兼容旧版本已创建的可写 APK 副本
+            // Android 14+ 禁止加载可写 Dex；同时兼容旧版本的可写副本
             //noinspection ResultOfMethodCallIgnored
             new File(apk).setReadOnly();
         }
         targetPackageInfo = DexInjector.parsePackageInfo(host, instance.apkPaths[0]);
-
-        // 3. 注入目标 APK 的 Dex 与资源
         targetClassLoader = DexInjector.inject(host, instance.apkPaths, dexOptDir.getAbsolutePath());
-
-        // 4. 安装占坑 Instrumentation
-        SandboxInstrumentation.install(host);
-
-        // 5. 通过 Manifest 中声明的 StubActivity 拉起真实入口
-        Intent stub = new Intent(host, StubActivity.class);
-        stub.putExtra(EXTRA_INSTANCE_ID, instance.id);
-        stub.putExtra(EXTRA_TARGET_CLASS, instance.launchActivity);
-        stub.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        host.runOnUiThread(() -> {
-            SandboxInstrumentation.setPendingTargetClass(instance.launchActivity);
-            host.startActivity(stub);
-        });
-        LogCollector.i(TAG, "已发出占坑启动请求: " + instance.targetPackage
-                + "/" + instance.launchActivity);
     }
 
     public static SandboxContext createSandboxContext(Context base) {
@@ -122,6 +146,10 @@ public final class SandboxCore {
 
     public static Context getHostContext() {
         return hostContext;
+    }
+
+    public static PackageInfo getTargetPackageInfo() {
+        return targetPackageInfo;
     }
 
     public static ClassLoader getTargetClassLoader() {

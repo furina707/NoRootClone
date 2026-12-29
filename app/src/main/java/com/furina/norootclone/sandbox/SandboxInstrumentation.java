@@ -35,6 +35,16 @@ public class SandboxInstrumentation extends Instrumentation {
 
     @SuppressWarnings("unchecked")
     public static void install(Activity currentActivity) {
+        install(currentActivity.getBaseContext(), currentActivity);
+    }
+
+    /** 槽位子进程入口（无 Activity）：仅替换 ActivityThread 的 Instrumentation。 */
+    public static void install(Context context) {
+        install(context == null ? null : context.getBaseContext(), null);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void install(Context base, Activity currentActivity) {
         try {
             Class<?> at = Class.forName("android.app.ActivityThread");
             Object thread = null;
@@ -42,7 +52,6 @@ public class SandboxInstrumentation extends Instrumentation {
             // Android 11+ 隐藏 API 限制会屏蔽 ActivityThread.currentThread()，
             // 直接从当前 Activity 的 ContextImpl.mMainThread 字段取实例更可靠
             try {
-                Context base = currentActivity.getBaseContext();
                 if (base != null) {
                     Field f = base.getClass().getDeclaredField("mMainThread");
                     f.setAccessible(true);
@@ -76,7 +85,7 @@ public class SandboxInstrumentation extends Instrumentation {
             try {
                 Field activityInst = Activity.class.getDeclaredField("mInstrumentation");
                 activityInst.setAccessible(true);
-                activityInst.set(currentActivity, hook);
+                if (currentActivity != null) activityInst.set(currentActivity, hook);
             } catch (Throwable ignored) {
             }
 
@@ -91,13 +100,19 @@ public class SandboxInstrumentation extends Instrumentation {
             throws InstantiationException, IllegalAccessException, ClassNotFoundException {
         String targetClass = intent == null ? null
                 : intent.getStringExtra(SandboxCore.EXTRA_TARGET_CLASS);
-        if (targetClass != null && StubActivity.class.getName().equals(className)) {
+        if (targetClass != null && isStubActivity(className)) {
             ClassLoader targetCl = SandboxCore.getTargetClassLoader();
             PENDING_TARGET.remove();
             LogCollector.i(TAG, "占坑还原: " + className + " -> " + targetClass);
             return super.newActivity(targetCl != null ? targetCl : cl, targetClass, intent);
         }
         return super.newActivity(cl, className, intent);
+    }
+
+    public static boolean isStubActivity(String className) {
+        return className != null
+                && (className.equals(StubActivity.class.getName())
+                || className.startsWith("com.furina.norootclone.sandbox.StubActivity_p"));
     }
 
     /** Android 8 (API 26/27) 兼容入口：SDK 34 中已无此重载，故不加 @Override。 */
@@ -134,17 +149,21 @@ public class SandboxInstrumentation extends Instrumentation {
 
     private void routeIntent(Intent intent) {
         CloneInstance instance = SandboxCore.getCurrentInstance();
-        if (intent == null || instance == null) return;
+        Context host = SandboxCore.getHostContext();
+        if (intent == null || instance == null || host == null) return;
         android.content.ComponentName cn = intent.getComponent();
         String pkg = cn != null ? cn.getPackageName() : intent.getPackage();
         if (!instance.targetPackage.equals(pkg)) return;
         String className = cn != null ? cn.getClassName() : null;
-        if (className == null || className.equals(StubActivity.class.getName())) return;
+        if (className == null || isStubActivity(className)) return;
         intent.putExtra(SandboxCore.EXTRA_TARGET_CLASS, className);
         intent.putExtra(SandboxCore.EXTRA_INSTANCE_ID, instance.id);
-        intent.setClassName(whoPackage(), StubActivity.class.getName());
+        intent.putExtra(ComponentRouter.EXTRA_TARGET_COMPONENT, pkg + "/" + className);
+        ComponentName stub = ComponentRouter.routeActivity(
+                host, instance, SandboxCore.getTargetPackageInfo(), new ComponentName(pkg, className));
+        intent.setComponent(stub);
         intent.setPackage(null);
-        LogCollector.i(TAG, "占坑路由: " + pkg + "/" + className + " -> StubActivity");
+        LogCollector.i(TAG, "占坑路由: " + pkg + "/" + className + " -> " + stub.getClassName());
     }
 
     private static String whoPackage() {

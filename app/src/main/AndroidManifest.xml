@@ -15,31 +15,68 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.NoRootClone">
 
-        <activity
-            android:name=".ui.MainActivity"
-            android:exported="true">
+        <activity android:name=".ui.MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
 
-        <!-- 占坑组件：必须在宿主 Manifest 中静态声明，系统 AMS 才能校验通过 -->
-        <activity
-            android:name=".sandbox.StubActivity"
-            android:exported="false"
+        <!-- 宿主进程兼容桩 -->
+        <activity android:name=".sandbox.StubActivity" android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density|fontScale"
             android:theme="@style/Theme.NoRootClone.Stub" />
+        <service android:name=".sandbox.StubService" android:exported="false" />
+        <provider android:name=".sandbox.StubProvider" android:authorities="${applicationId}.stub_provider"
+            android:exported="false" android:grantUriPermissions="true" />
 
-        <service
-            android:name=".sandbox.StubService"
-            android:exported="false" />
+        <!-- 槽位 :p0 -->
+        <activity android:name=".sandbox.StubActivity_p0_0" android:process=":p0" android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density|fontScale"
+            android:theme="@style/Theme.NoRootClone.Stub" />
+        <activity android:name=".sandbox.StubActivity_p0_1" android:process=":p0" android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density|fontScale"
+            android:theme="@style/Theme.NoRootClone.Stub" />
+        <service android:name=".sandbox.StubService_p0" android:process=":p0" android:exported="false" />
+        <provider android:name=".sandbox.StubProvider_p0" android:process=":p0"
+            android:authorities="${applicationId}.stub_p0" android:exported="false" android:grantUriPermissions="true" />
+        <receiver android:name=".sandbox.StubReceiver_p0" android:process=":p0" android:exported="false" />
 
-        <provider
-            android:name=".sandbox.StubProvider"
-            android:authorities="${applicationId}.stub_provider"
-            android:exported="false"
-            android:grantUriPermissions="true" />
+        <!-- 槽位 :p1 -->
+        <activity android:name=".sandbox.StubActivity_p1_0" android:process=":p1" android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density|fontScale"
+            android:theme="@style/Theme.NoRootClone.Stub" />
+        <activity android:name=".sandbox.StubActivity_p1_1" android:process=":p1" android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density|fontScale"
+            android:theme="@style/Theme.NoRootClone.Stub" />
+        <service android:name=".sandbox.StubService_p1" android:process=":p1" android:exported="false" />
+        <provider android:name=".sandbox.StubProvider_p1" android:process=":p1"
+            android:authorities="${applicationId}.stub_p1" android:exported="false" android:grantUriPermissions="true" />
+        <receiver android:name=".sandbox.StubReceiver_p1" android:process=":p1" android:exported="false" />
+
+        <!-- 槽位 :p2 -->
+        <activity android:name=".sandbox.StubActivity_p2_0" android:process=":p2" android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density|fontScale"
+            android:theme="@style/Theme.NoRootClone.Stub" />
+        <activity android:name=".sandbox.StubActivity_p2_1" android:process=":p2" android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density|fontScale"
+            android:theme="@style/Theme.NoRootClone.Stub" />
+        <service android:name=".sandbox.StubService_p2" android:process=":p2" android:exported="false" />
+        <provider android:name=".sandbox.StubProvider_p2" android:process=":p2"
+            android:authorities="${applicationId}.stub_p2" android:exported="false" android:grantUriPermissions="true" />
+        <receiver android:name=".sandbox.StubReceiver_p2" android:process=":p2" android:exported="false" />
+
+        <!-- 槽位 :p3 -->
+        <activity android:name=".sandbox.StubActivity_p3_0" android:process=":p3" android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density|fontScale"
+            android:theme="@style/Theme.NoRootClone.Stub" />
+        <activity android:name=".sandbox.StubActivity_p3_1" android:process=":p3" android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density|fontScale"
+            android:theme="@style/Theme.NoRootClone.Stub" />
+        <service android:name=".sandbox.StubService_p3" android:process=":p3" android:exported="false" />
+        <provider android:name=".sandbox.StubProvider_p3" android:process=":p3"
+            android:authorities="${applicationId}.stub_p3" android:exported="false" android:grantUriPermissions="true" />
+        <receiver android:name=".sandbox.StubReceiver_p3" android:process=":p3" android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -51,8 +88,6 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <meta-data
-            android:name="com.furina.norootclone.sandbox_mode"
-            android:value="user_space" />
+        <meta-data android:name="com.furina.norootclone.engine" android:value="multiprocess" />
     </application>
 </manifest>
