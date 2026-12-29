@@ -278,7 +278,7 @@ public class SandboxInstrumentation extends Instrumentation {
                 }
             }
             if (themeRes == 0 && pi.applicationInfo != null) {
-                themeRes = pi.applicationInfo.getThemeResource();
+                themeRes = pi.applicationInfo.theme;
             }
             if (themeRes != 0) {
                 activity.setTheme(themeRes);
