@@ -6,6 +6,7 @@ import android.app.Instrumentation;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.os.IBinder;
 import android.os.Bundle;
 
 import com.furina.norootclone.manager.LogCollector;
@@ -112,6 +113,67 @@ public class SandboxInstrumentation extends Instrumentation {
                     .getDeclaredConstructor().newInstance();
         }
         return (Activity) cl.loadClass(className).getDeclaredConstructor().newInstance();
+    }
+
+    /**
+     * 全量启动路由：目标应用内部 startActivity 到未在本宿主 Manifest 声明的组件时，
+     * 统一改写为占坑 StubActivity，再由 newActivity 还原为真实组件。
+     */
+    public int execStartActivity(Context who, IBinder contextThread, IBinder token,
+                                 Activity target, Intent intent, int requestCode) {
+        routeIntent(intent);
+        return invokeOriginalExec(who, contextThread, token, target, intent, requestCode, null);
+    }
+
+    /** Android 14 常用重载（隐藏 API，SDK 中不声明，运行时虚表匹配）。 */
+    public int execStartActivity(Context who, IBinder contextThread, IBinder token,
+                                 Activity target, Intent intent, int requestCode, Bundle options) {
+        routeIntent(intent);
+        return invokeOriginalExec(who, contextThread, token, target, intent, requestCode, options);
+    }
+
+    private void routeIntent(Intent intent) {
+        CloneInstance instance = SandboxCore.getCurrentInstance();
+        if (intent == null || instance == null) return;
+        android.content.ComponentName cn = intent.getComponent();
+        String pkg = cn != null ? cn.getPackageName() : intent.getPackage();
+        if (!instance.targetPackage.equals(pkg)) return;
+        String className = cn != null ? cn.getClassName() : null;
+        if (className == null || className.equals(StubActivity.class.getName())) return;
+        intent.putExtra(SandboxCore.EXTRA_TARGET_CLASS, className);
+        intent.putExtra(SandboxCore.EXTRA_INSTANCE_ID, instance.id);
+        intent.setClassName(whoPackage(), StubActivity.class.getName());
+        intent.setPackage(null);
+        LogCollector.i(TAG, "占坑路由: " + pkg + "/" + className + " -> StubActivity");
+    }
+
+    private static String whoPackage() {
+        Context ctx = SandboxCore.getHostContext();
+        return ctx == null ? "com.furina.norootclone" : ctx.getPackageName();
+    }
+
+    private int invokeOriginalExec(Context who, IBinder contextThread, IBinder token,
+                                   Activity target, Intent intent, int requestCode, Bundle options) {
+        try {
+            Class<?>[] types = options == null
+                    ? new Class<?>[]{Context.class, IBinder.class, IBinder.class,
+                    Activity.class, Intent.class, int.class}
+                    : new Class<?>[]{Context.class, IBinder.class, IBinder.class,
+                    Activity.class, Intent.class, int.class, Bundle.class};
+            Object[] args = options == null
+                    ? new Object[]{who, contextThread, token, target, intent, requestCode}
+                    : new Object[]{who, contextThread, token, target, intent, requestCode, options};
+            java.lang.reflect.Method m = Instrumentation.class.getDeclaredMethod("execStartActivity", types);
+            return (Integer) m.invoke(original, args);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof RuntimeException) throw (RuntimeException) cause;
+            if (cause instanceof Error) throw (Error) cause;
+            throw new RuntimeException(cause);
+        } catch (Throwable t) {
+            LogCollector.e(TAG, "调用原始 execStartActivity 失败", t);
+            return android.app.Activity.RESULT_CANCELED;
+        }
     }
 
     @Override

@@ -21,6 +21,7 @@ public final class SandboxCore {
 
     private static final String TAG = "SandboxCore";
     private static CloneInstance currentInstance;
+    private static Context hostContext;
     private static ClassLoader targetClassLoader;
     private static Resources targetResources;
     private static PackageInfo targetPackageInfo;
@@ -42,6 +43,7 @@ public final class SandboxCore {
 
     private static void launchOnWorker(Activity host, CloneInstance instance) {
         currentInstance = instance;
+        hostContext = host.getApplicationContext();
         virtualApplication = null;
 
         File hostFiles = host.getFilesDir();
@@ -116,6 +118,10 @@ public final class SandboxCore {
 
     public static CloneInstance getCurrentInstance() {
         return currentInstance;
+    }
+
+    public static Context getHostContext() {
+        return hostContext;
     }
 
     public static ClassLoader getTargetClassLoader() {

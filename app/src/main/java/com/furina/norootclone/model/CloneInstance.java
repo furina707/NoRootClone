@@ -9,12 +9,17 @@ import java.io.File;
  * 一个分身实例：对应宿主私有目录下的一份目标 APK 副本与独立数据空间。
  */
 public class CloneInstance {
+    public static final String MODE_SANDBOX = "sandbox";
+    public static final String MODE_USER = "user";
+
     public String id;
     public String label;
     public String targetPackage;
     public String launchActivity;
     public String apkDir;
     public String[] apkPaths;
+    public String mode = MODE_SANDBOX;
+    public int userId = -1;
 
     public File getVirtualDataDir(File hostFilesDir) {
         return new File(hostFilesDir, "virtual/users/" + id + "/" + targetPackage);
@@ -37,6 +42,8 @@ public class CloneInstance {
                 for (String p : apkPaths) arr.put(p);
             }
             o.put("apkPaths", arr);
+            o.put("mode", mode);
+            o.put("userId", userId);
         } catch (JSONException ignored) {
         }
         return o;
@@ -56,6 +63,8 @@ public class CloneInstance {
         } else {
             c.apkPaths = new String[0];
         }
+        c.mode = o.optString("mode", MODE_SANDBOX);
+        c.userId = o.optInt("userId", -1);
         return c;
     }
 }
