@@ -136,7 +136,10 @@ public final class SandboxCore {
                     ? targetClassLoader : context.getClassLoader();
             Instrumentation inst = SandboxInstrumentation.activeHook();
             if (inst == null) inst = new Instrumentation();
-            Application app = inst.newApplication(cl, targetName, context);
+            java.lang.reflect.Constructor<?> ctor = cl.loadClass(targetName).getDeclaredConstructor();
+            ctor.setAccessible(true);
+            Application app = (Application) ctor.newInstance();
+            Reflect.call(app, "attach", new Class<?>[]{Context.class}, context);
             inst.callApplicationOnCreate(app);
             virtualApplication = app;
             LogCollector.i(TAG, "目标 Application 已创建: " + targetName);

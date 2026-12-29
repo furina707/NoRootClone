@@ -117,9 +117,15 @@ public class SandboxInstrumentation extends Instrumentation {
             ClassLoader targetCl = SandboxCore.getTargetClassLoader();
             PENDING_TARGET.remove();
             LogCollector.i(TAG, "占坑还原: " + className + " -> " + targetClass);
-            return super.newActivity(targetCl != null ? targetCl : cl, targetClass, intent);
+            ClassLoader loader = targetCl != null ? targetCl : cl;
+            java.lang.reflect.Constructor<?> ctor = loader.loadClass(targetClass)
+                    .getDeclaredConstructor();
+            ctor.setAccessible(true);
+            return (Activity) ctor.newInstance();
         }
-        return super.newActivity(cl, className, intent);
+        java.lang.reflect.Constructor<?> ctor = cl.loadClass(className).getDeclaredConstructor();
+        ctor.setAccessible(true);
+        return (Activity) ctor.newInstance();
     }
 
     public static boolean isStubActivity(String className) {

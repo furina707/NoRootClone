@@ -33,7 +33,7 @@ public class StubProvider extends ContentProvider {
             ctor.setAccessible(true);
             target = (ContentProvider) ctor.newInstance();
             SandboxContext sandbox = SandboxCore.createSandboxContext(ctx);
-            Reflect.setField(target, ContextWrapper.class, "mBase", sandbox);
+            Reflect.setField(target, ContentProvider.class, "mContext", sandbox);
             Reflect.call(target, "attachInfo",
                     new Class<?>[]{Context.class, android.content.pm.ProviderInfo.class},
                     sandbox, SlotRuntime.buildProviderInfo(sandbox, className));
