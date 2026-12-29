@@ -35,7 +35,8 @@ public class StubReceiver extends BroadcastReceiver {
                 target = (BroadcastReceiver) ctor.newInstance();
             }
             Context base = context instanceof android.content.ContextWrapper
-                    ? context.getBaseContext() : context;
+                    ? ((android.content.ContextWrapper) context).getBaseContext() : context;
+            if (base == null) base = context;
             SandboxContext sandbox = SandboxCore.createSandboxContext(base);
             if (sandbox == null) return;
             SandboxCore.attachVirtualApplication(sandbox);

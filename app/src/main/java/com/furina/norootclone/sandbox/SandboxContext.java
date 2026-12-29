@@ -256,10 +256,7 @@ public class SandboxContext extends ContextWrapper {
             Map<BroadcastReceiver, IntentFilter> map = LOCAL_RECEIVERS.get(broadcastKey());
             if (map != null) {
                 for (Map.Entry<BroadcastReceiver, IntentFilter> e : map.entrySet()) {
-                    IntentFilter f = e.getValue();
-                    if (f.match(intent.getAction(), intent.getType(),
-                            intent.getData() == null ? null : intent.getData().getScheme(),
-                            intent.getData(), intent.getCategories()) > 0) {
+                    if (e.getValue().matchAction(intent.getAction())) {
                         matched.add(e.getKey());
                     }
                 }
