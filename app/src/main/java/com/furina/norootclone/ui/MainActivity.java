@@ -51,6 +51,17 @@ public class MainActivity extends Activity {
 
         instances.addAll(CloneManager.load(this));
         refresh();
+
+        // 支持 adb/桌面快捷方式直接启动指定实例：--es launch_id <实例ID>
+        String launchId = getIntent().getStringExtra("launch_id");
+        if (launchId != null) {
+            for (CloneInstance c : instances) {
+                if (launchId.equals(c.id)) {
+                    launch(c);
+                    break;
+                }
+            }
+        }
     }
 
     private void refresh() {
