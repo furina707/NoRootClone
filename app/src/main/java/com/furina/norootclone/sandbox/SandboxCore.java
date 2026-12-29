@@ -30,6 +30,17 @@ public final class SandboxCore {
 
     public static void launch(Activity host, CloneInstance instance) {
         LogCollector.i(TAG, "启动分身: " + instance.label + " (" + instance.id + ")");
+        // APK 解析、Dex 注入与 dexopt 较重，放到后台线程避免点击后主线程触发输入 ANR
+        new Thread(() -> {
+            try {
+                launchOnWorker(host, instance);
+            } catch (Throwable t) {
+                LogCollector.e(TAG, "启动分身异常", t);
+            }
+        }, "nrc-launch").start();
+    }
+
+    private static void launchOnWorker(Activity host, CloneInstance instance) {
         currentInstance = instance;
         virtualApplication = null;
 
@@ -62,8 +73,10 @@ public final class SandboxCore {
         stub.putExtra(EXTRA_INSTANCE_ID, instance.id);
         stub.putExtra(EXTRA_TARGET_CLASS, instance.launchActivity);
         stub.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        SandboxInstrumentation.setPendingTargetClass(instance.launchActivity);
-        host.startActivity(stub);
+        host.runOnUiThread(() -> {
+            SandboxInstrumentation.setPendingTargetClass(instance.launchActivity);
+            host.startActivity(stub);
+        });
         LogCollector.i(TAG, "已发出占坑启动请求: " + instance.targetPackage
                 + "/" + instance.launchActivity);
     }
