@@ -22,14 +22,14 @@
    ├─ 2. DexInjector
    │     合并目标 APK 的 dexElements 到宿主 ClassLoader + AssetManager.addAssetPath
    │
-   ├─ 3. SandboxInstrumentation.install()
-   │     替换 ActivityThread.mInstrumentation
-   │
-   └─ 4. startActivity(StubActivity)
-         系统只校验 Manifest 中声明的 StubActivity（AMS 通过），
-         Instrumentation.newActivity() 将其实例化为真实目标 Activity
-         （含 Android 8 的 2 参重载兼容），
-         callActivityOnCreate() 注入 SandboxContext 与目标 Application。
+    ├─ 3. SandboxInstrumentation.install()
+    │     从 ContextImpl.mMainThread 获取 ActivityThread 并替换 mInstrumentation
+    │
+    └─ 4. 后台线程 startActivity(StubActivity)
+          系统只校验 Manifest 中声明的 StubActivity（AMS 通过），
+          Instrumentation.newActivity() 将其实例化为真实目标 Activity，
+          execStartActivity() 全量占坑路由目标应用内部跳转，
+          callActivityOnCreate() 注入 SandboxContext 与目标 Application。
 ```
 
 `SandboxContext` 将 `getFilesDir()` / `getCacheDir()` / `getDatabasePath()` /
@@ -59,7 +59,7 @@
 
 1. **只做 Java 层数据目录隔离**：目标代码若直接使用硬编码绝对路径 `/data/data/<目标包名>`（不走 Context API），不会自动重定向；v2 完整版曾有 native GOT Hook，本 Lite 版为免 NDK/免 ADB 已移除。
 2. **不做指纹隔离**：Android ID、IMEI、MAC、GPS、Build 均与主设备一致，因此不适合对抗账号风控或多设备指纹场景。
-3. **应用内二次跳转 Activity**：v1 仅替换入口 Activity 的启动；目标 App 内部跳转到未在本宿主 Manifest 声明的组件会被 AMS 拒绝，需要继续补齐 `execStartActivity` 全量占坑路由。
+3. **应用内二次跳转 Activity**：已补齐 `execStartActivity` 占坑路由，同进程内跳转可还原；但目标 App 声明了独立 `:remote` 进程时，其组件仍被强制拉进宿主进程，需要多进程桩才能完全兼容（如闲鱼的 `u4proc`/Flutter Boost 多进程架构）。
 4. **单进程共享**：多个分身共享宿主进程堆、GC 与线程池，一个分身崩溃会影响同进程的其他分身；建议同时运行 1–3 个实例。
 5. **Android 11+ 尽力兼容**：更高版本对隐藏 API 与反射的限制更严，需用 JNI `GetMethodID` 等方案适配（可参考 Git 历史中的完整版）。
 
