@@ -91,6 +91,17 @@ public class SandboxContext extends ContextWrapper {
     }
 
     @Override
+    public Object getSystemService(String name) {
+        Object service = super.getSystemService(name);
+        if (Context.LAYOUT_INFLATER_SERVICE.equals(name)
+                && service instanceof android.view.LayoutInflater) {
+            // 让 LayoutInflater 使用 SandboxContext（目标 APK 的资源表与主题）解析布局
+            return ((android.view.LayoutInflater) service).cloneInContext(this);
+        }
+        return service;
+    }
+
+    @Override
     public Context getApplicationContext() {
         Context app = SandboxCore.getVirtualApplication();
         return app != null ? app : this;
