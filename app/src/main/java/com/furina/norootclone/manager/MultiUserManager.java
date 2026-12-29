@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.drawable.Icon;
+import androidx.core.graphics.drawable.IconCompat;
 import android.os.Build;
 
 import androidx.core.content.pm.ShortcutInfoCompat;
@@ -88,7 +89,10 @@ public final class MultiUserManager {
         final StringBuilder out = new StringBuilder();
         final StringBuilder err = new StringBuilder();
         try {
-            ShizukuRemoteProcess proc = Shizuku.newProcess(
+            java.lang.reflect.Method m = Shizuku.class.getDeclaredMethod(
+                    "newProcess", String[].class, String[].class, String.class);
+            m.setAccessible(true);
+            ShizukuRemoteProcess proc = (ShizukuRemoteProcess) m.invoke(null,
                     new String[]{"sh", "-c", command}, null, null);
             Thread tOut = new Thread(() -> readAll(proc.getInputStream(), out));
             Thread tErr = new Thread(() -> readAll(proc.getErrorStream(), err));
@@ -194,7 +198,7 @@ public final class MultiUserManager {
             ShortcutInfoCompat shortcut = new ShortcutInfoCompat.Builder(ctx, "nrc_" + userId + "_" + pkg)
                     .setShortLabel(label)
                     .setLongLabel(label + " (分身)")
-                    .setIcon(Icon.createWithResource(ctx, android.R.drawable.sym_def_app_icon))
+                    .setIcon(IconCompat.createWithResource(ctx, android.R.drawable.sym_def_app_icon))
                     .setIntent(intent)
                     .build();
             return ShortcutManagerCompat.requestPinShortcut(ctx, shortcut, null);
