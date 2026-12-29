@@ -97,6 +97,10 @@ public final class DexInjector {
         File apkFile = new File(baseApk);
         // clones/<id>/apk/base.apk -> clones/<id>/lib/<abi>
         File libDir = new File(apkFile.getParentFile().getParentFile(), "lib");
+        if (libDir.isDirectory()) {
+            File[] abis = libDir.listFiles(File::isDirectory);
+            if (abis != null && abis.length > 0) libDir = abis[0];
+        }
         ai.nativeLibraryDir = libDir.getAbsolutePath();
         return ai;
     }

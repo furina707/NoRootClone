@@ -244,26 +244,8 @@ static void patch_slot(void **slot, void *replacement) {
     // 跨页指针无法用单页 mprotect 安全修改
     if ((uintptr_t) slot + sizeof(void *) > page + (uintptr_t) page_size) return;
 
-    // 从 /proc/self/maps 读取原始权限，patch 后严格恢复，避免破坏 partial RELRO 页
-    int orig_prot = PROT_READ;
-    FILE *maps = fopen("/proc/self/maps", "r");
-    if (maps != NULL) {
-        char line[512];
-        while (fgets(line, sizeof(line), maps)) {
-            unsigned long start = 0, end = 0;
-            char perms[8] = {0};
-            if (sscanf(line, "%lx-%lx %7s", &start, &end, perms) == 3 &&
-                (uintptr_t) slot >= start && (uintptr_t) slot < end) {
-                orig_prot = (perms[0] == 'r' ? PROT_READ : 0)
-                        | (perms[1] == 'w' ? PROT_WRITE : 0)
-                        | (perms[2] == 'x' ? PROT_EXEC : 0);
-                break;
-            }
-        }
-        fclose(maps);
-    }
-    int rw_prot = orig_prot | PROT_READ | PROT_WRITE;
-    if (mprotect((void *) page, (size_t) page_size, rw_prot) != 0) {
+    // GOT 数据页临时开 RW（不请求 PROT_EXEC，避免 SELinux execmod 拒绝）
+    if (mprotect((void *) page, (size_t) page_size, PROT_READ | PROT_WRITE) != 0) {
         return;
     }
     void *old = __atomic_load_n(slot, __ATOMIC_SEQ_CST);
@@ -271,7 +253,7 @@ static void patch_slot(void **slot, void *replacement) {
         __atomic_store_n(slot, replacement, __ATOMIC_SEQ_CST);
         g_hook_count++;
     }
-    mprotect((void *) page, (size_t) page_size, orig_prot);
+    mprotect((void *) page, (size_t) page_size, PROT_READ);
 }
 
 static void patch_relocations(uintptr_t bias,

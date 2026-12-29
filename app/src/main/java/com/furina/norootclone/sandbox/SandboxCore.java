@@ -105,15 +105,11 @@ public final class SandboxCore {
                 virtualData.getAbsolutePath(), virtualExternal.getAbsolutePath());
 
         File dexOptDir = new File(hostFiles, "clones/" + instance.id + "/dex_opt");
-        File libDir = new File(hostFiles, "clones/" + instance.id + "/lib");
         if (!dexOptDir.exists()) {
             //noinspection ResultOfMethodCallIgnored
             dexOptDir.mkdirs();
         }
-        if (!libDir.exists()) {
-            //noinspection ResultOfMethodCallIgnored
-            libDir.mkdirs();
-        }
+        File libDir = NativeLibExtractor.extract(hostFiles, instance);
 
         for (String apk : instance.apkPaths) {
             // Android 14+ 禁止加载可写 Dex；同时兼容旧版本的可写副本
