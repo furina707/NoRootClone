@@ -12,34 +12,34 @@ import com.furina.norootclone.manager.LogCollector;
 public class StubService extends Service {
     private static final String TAG = "StubService";
     private Service target;
+    private String targetClass;
 
-    @Override
-    public void onCreate() {
-        super.onCreate();
-        String component = getIntent() == null ? null
-                : getIntent().getStringExtra(ComponentRouter.EXTRA_TARGET_COMPONENT);
+    private void ensureTarget(Intent intent) {
+        if (target != null) return;
+        if (intent == null) return;
+        String component = intent.getStringExtra(ComponentRouter.EXTRA_TARGET_COMPONENT);
         if (component == null || !component.contains("/")) return;
-        String className = component.substring(component.indexOf('/') + 1);
+        targetClass = component.substring(component.indexOf('/') + 1);
         try {
             ClassLoader cl = SandboxCore.getTargetClassLoader();
             if (cl == null) return;
-            java.lang.reflect.Constructor<?> ctor = cl.loadClass(className).getDeclaredConstructor();
+            java.lang.reflect.Constructor<?> ctor = cl.loadClass(targetClass).getDeclaredConstructor();
             ctor.setAccessible(true);
             target = (Service) ctor.newInstance();
             SandboxContext ctx = SandboxCore.createSandboxContext(this);
             Reflect.setField(target, ContextWrapper.class, "mBase", ctx);
-            Reflect.setField(target, android.app.Service.class, "mApplication",
+            Reflect.setField(target, Service.class, "mApplication",
                     SandboxCore.getVirtualApplication());
-            Reflect.call(target, "attachBaseContext", new Class<?>[]{Context.class}, ctx);
             Reflect.call(target, "onCreate", new Class<?>[0]);
-            LogCollector.i(TAG, "已代理 Service: " + className);
+            LogCollector.i(TAG, "已代理 Service: " + targetClass);
         } catch (Throwable t) {
-            LogCollector.e(TAG, "代理 Service 失败: " + className, t);
+            LogCollector.e(TAG, "代理 Service 失败: " + targetClass, t);
         }
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        ensureTarget(intent);
         if (target != null) {
             try {
                 Object r = Reflect.call(target, "onStartCommand",
@@ -54,6 +54,7 @@ public class StubService extends Service {
 
     @Override
     public IBinder onBind(Intent intent) {
+        ensureTarget(intent);
         if (target != null) {
             try {
                 return (IBinder) Reflect.call(target, "onBind",

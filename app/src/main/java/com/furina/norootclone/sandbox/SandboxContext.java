@@ -16,6 +16,7 @@ import android.database.sqlite.SQLiteDatabase.CursorFactory;
 import android.os.Environment;
 
 import com.furina.norootclone.manager.LogCollector;
+import com.furina.norootclone.model.CloneInstance;
 
 import java.io.File;
 import java.io.FileInputStream;

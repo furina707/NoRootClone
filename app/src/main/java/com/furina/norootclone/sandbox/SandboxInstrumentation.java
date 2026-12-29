@@ -40,7 +40,12 @@ public class SandboxInstrumentation extends Instrumentation {
 
     /** 槽位子进程入口（无 Activity）：仅替换 ActivityThread 的 Instrumentation。 */
     public static void install(Context context) {
-        install(context == null ? null : context.getBaseContext(), null);
+        Context base = context;
+        if (context instanceof android.content.ContextWrapper) {
+            Object b = Reflect.getField(context, android.content.ContextWrapper.class, "mBase");
+            if (b instanceof Context) base = (Context) b;
+        }
+        install(base, null);
     }
 
     @SuppressWarnings("unchecked")
