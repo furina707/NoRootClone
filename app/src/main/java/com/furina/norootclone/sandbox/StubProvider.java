@@ -19,6 +19,7 @@ public class StubProvider extends ContentProvider {
     public boolean onCreate() {
         Context ctx = getContext();
         if (ctx == null) return false;
+        SlotRuntime.ensureSlotInit(ctx);
         // 目标组件信息由 SlotRuntime 在槽位启动时写入当前 ProviderInfo.metaData
         String className = SlotRuntime.getPendingProviderClass(getClass().getName());
         if (className == null) {

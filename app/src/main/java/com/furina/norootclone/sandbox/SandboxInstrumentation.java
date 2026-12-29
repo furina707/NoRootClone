@@ -22,6 +22,7 @@ import java.lang.reflect.Method;
 public class SandboxInstrumentation extends Instrumentation {
     private static final String TAG = "SandboxInstrumentation";
     private static final ThreadLocal<String> PENDING_TARGET = new ThreadLocal<>();
+    private static SandboxInstrumentation activeHook;
 
     private final Instrumentation original;
 
@@ -85,7 +86,11 @@ public class SandboxInstrumentation extends Instrumentation {
             } catch (Throwable ignored) {
                 // 部分 Android 版本屏蔽该静态字段，设置实例字段即可生效
             }
+            // 绑定 mThread，避免系统报 "Uninitialized ActivityThread"
+            Reflect.setField(hook, Instrumentation.class, "mThread", thread);
+            Reflect.setField(original, Instrumentation.class, "mThread", thread);
             instField.set(thread, hook);
+            activeHook = hook;
 
             try {
                 Field activityInst = Activity.class.getDeclaredField("mInstrumentation");
@@ -98,6 +103,10 @@ public class SandboxInstrumentation extends Instrumentation {
         } catch (Throwable t) {
             LogCollector.e(TAG, "安装 Instrumentation 钩子失败", t);
         }
+    }
+
+    public static Instrumentation activeHook() {
+        return activeHook;
     }
 
     @Override

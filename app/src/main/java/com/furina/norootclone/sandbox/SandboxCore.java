@@ -111,6 +111,9 @@ public final class SandboxCore {
         CloneInstance instance = currentInstance;
         if (instance == null) return null;
         ApplicationInfo appInfo = DexInjector.parseApplicationInfo(targetPackageInfo, getBaseApk());
+        if (appInfo != null) {
+            appInfo.dataDir = instance.getVirtualDataDir(base.getFilesDir()).getAbsolutePath();
+        }
         return new SandboxContext(
                 base,
                 instance.targetPackage,
@@ -131,8 +134,10 @@ public final class SandboxCore {
                     ? className : "android.app.Application";
             ClassLoader cl = targetClassLoader != null
                     ? targetClassLoader : context.getClassLoader();
-            Application app = new Instrumentation().newApplication(cl, targetName, context);
-            new Instrumentation().callApplicationOnCreate(app);
+            Instrumentation inst = SandboxInstrumentation.activeHook();
+            if (inst == null) inst = new Instrumentation();
+            Application app = inst.newApplication(cl, targetName, context);
+            inst.callApplicationOnCreate(app);
             virtualApplication = app;
             LogCollector.i(TAG, "目标 Application 已创建: " + targetName);
         } catch (Throwable t) {

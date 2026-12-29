@@ -18,6 +18,7 @@ import java.io.File;
 public final class SlotRuntime {
     private static final String TAG = "SlotRuntime";
     private static final String PREFS = "nrc_slots";
+    private static boolean initialized = false;
 
     private SlotRuntime() {}
 
@@ -77,14 +78,25 @@ public final class SlotRuntime {
 
     /** 槽位子进程入口：在 Application.onCreate 最早期完成沙箱环境装配。 */
     public static void initSlotProcess(Application app, int slot) {
+        if (initialized) return;
         CloneInstance inst = loadSlot(slot, app);
         if (inst == null) {
             LogCollector.w(TAG, "槽位 :p" + slot + " 无绑定实例，跳过初始化");
             return;
         }
+        initialized = true;
         LogCollector.i(TAG, "初始化槽位进程 :p" + slot + " pid=" + Process.myPid()
                 + " -> " + inst.label + "/" + inst.targetPackage);
         SandboxCore.attachSlotContext(app, inst, slot);
+    }
+
+    /** ContentProvider 早于 Application.onCreate 创建，需在 Provider.onCreate 中提前装配。 */
+    public static void ensureSlotInit(Context ctx) {
+        if (initialized || ctx == null) return;
+        int slot = currentSlot(ctx);
+        if (slot >= 0 && ctx.getApplicationContext() instanceof Application) {
+            initSlotProcess((Application) ctx.getApplicationContext(), slot);
+        }
     }
 
     public static String getPendingProviderClass(String stubClassName) {
