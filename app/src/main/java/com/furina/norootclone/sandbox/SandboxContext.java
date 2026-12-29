@@ -171,7 +171,6 @@ public class SandboxContext extends ContextWrapper {
         return new File[]{getExternalCacheDir()};
     }
 
-    @Override
     public String getExternalStorageState() {
         return Environment.MEDIA_MOUNTED;
     }
