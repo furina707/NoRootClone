@@ -280,8 +280,23 @@ public class SandboxInstrumentation extends Instrumentation {
             if (themeRes == 0 && pi.applicationInfo != null) {
                 themeRes = pi.applicationInfo.theme;
             }
+            // 目标 APK Manifest 未显式声明 theme 时，读取系统已安装应用的解析结果
+            if (themeRes == 0) {
+                try {
+                    Context host = SandboxCore.getHostContext();
+                    android.content.pm.ApplicationInfo installed = host.getPackageManager()
+                            .getApplicationInfo(instance.targetPackage, 0);
+                    themeRes = installed.theme;
+                } catch (Throwable ignored) {
+                }
+            }
             if (themeRes != 0) {
-                activity.setTheme(themeRes);
+                try {
+                    activity.setTheme(themeRes);
+                    LogCollector.i(TAG, "已应用目标主题: 0x" + Integer.toHexString(themeRes));
+                } catch (Throwable t) {
+                    LogCollector.w(TAG, "应用目标主题失败: " + t.getMessage());
+                }
             }
         }
 
