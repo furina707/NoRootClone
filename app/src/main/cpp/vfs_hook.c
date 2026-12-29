@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <elf.h>
+#include <fcntl.h>
 #include <link.h>
 #include <stdint.h>
 #include <stdarg.h>
@@ -18,6 +19,14 @@
  */
 
 #define MAX_PATH 1024
+
+#if defined(__LP64__)
+#define NRC_R_SYM(i)  ((i) >> 32)
+#define NRC_R_TYPE(i) ((i) & 0xffffffffU)
+#else
+#define NRC_R_SYM(i)  ((i) >> 8)
+#define NRC_R_TYPE(i) ((i) & 0xffU)
+#endif
 
 static char g_prefix_data[4][MAX_PATH];
 static char g_virtual_data[MAX_PATH];
@@ -209,8 +218,8 @@ static void patch_relocations(uintptr_t bias,
     if (rela != NULL) {
         size_t count = rela_size / sizeof(ElfW(Rela));
         for (size_t i = 0; i < count; i++) {
-            ElfW(Word) sym_idx = ELF_R_SYM(rela[i].r_info);
-            if (!is_reloc_type(ELF_R_TYPE(rela[i].r_info)) || sym_idx == 0) continue;
+            uint64_t sym_idx = NRC_R_SYM(rela[i].r_info);
+            if (!is_reloc_type((ElfW(Word)) NRC_R_TYPE(rela[i].r_info)) || sym_idx == 0) continue;
             const ElfW(Sym) *sym = symtab + sym_idx;
             if (sym->st_shndx != SHN_UNDEF || ELF_ST_BIND(sym->st_info) == STB_LOCAL) continue;
             const char *name = strtab + sym->st_name;
@@ -221,8 +230,8 @@ static void patch_relocations(uintptr_t bias,
     if (rel != NULL) {
         size_t count = rel_size / sizeof(ElfW(Rel));
         for (size_t i = 0; i < count; i++) {
-            ElfW(Word) sym_idx = ELF_R_SYM(rel[i].r_info);
-            if (!is_reloc_type(ELF_R_TYPE(rel[i].r_info)) || sym_idx == 0) continue;
+            uint64_t sym_idx = NRC_R_SYM(rel[i].r_info);
+            if (!is_reloc_type((ElfW(Word)) NRC_R_TYPE(rel[i].r_info)) || sym_idx == 0) continue;
             const ElfW(Sym) *sym = symtab + sym_idx;
             if (sym->st_shndx != SHN_UNDEF || ELF_ST_BIND(sym->st_info) == STB_LOCAL) continue;
             const char *name = strtab + sym->st_name;
