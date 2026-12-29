@@ -78,7 +78,8 @@ public class SandboxInstrumentation extends Instrumentation {
 
     /** Android 8 (API 26/27) 兼容入口：SDK 34 中已无此重载，故不加 @Override。 */
     public Activity newActivity(ClassLoader cl, String className)
-            throws InstantiationException, IllegalAccessException, ClassNotFoundException {
+            throws InstantiationException, IllegalAccessException, ClassNotFoundException,
+            NoSuchMethodException, java.lang.reflect.InvocationTargetException {
         String targetClass = PENDING_TARGET.get();
         PENDING_TARGET.remove();
         if (targetClass != null && StubActivity.class.getName().equals(className)) {
