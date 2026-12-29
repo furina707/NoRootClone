@@ -36,9 +36,25 @@ public class SandboxInstrumentation extends Instrumentation {
     public static void install(Activity currentActivity) {
         try {
             Class<?> at = Class.forName("android.app.ActivityThread");
-            Method currentThread = at.getDeclaredMethod("currentThread");
-            currentThread.setAccessible(true);
-            Object thread = currentThread.invoke(null);
+            Object thread = null;
+
+            // Android 11+ 隐藏 API 限制会屏蔽 ActivityThread.currentThread()，
+            // 直接从当前 Activity 的 ContextImpl.mMainThread 字段取实例更可靠
+            try {
+                Context base = currentActivity.getBaseContext();
+                if (base != null) {
+                    Field f = base.getClass().getDeclaredField("mMainThread");
+                    f.setAccessible(true);
+                    thread = f.get(base);
+                }
+            } catch (Throwable ignored) {
+            }
+            if (thread == null) {
+                Method currentThread = at.getDeclaredMethod("currentThread");
+                currentThread.setAccessible(true);
+                thread = currentThread.invoke(null);
+            }
+            if (thread == null) throw new IllegalStateException("无法获取 ActivityThread 实例");
 
             Field instField = at.getDeclaredField("mInstrumentation");
             instField.setAccessible(true);
@@ -47,14 +63,21 @@ public class SandboxInstrumentation extends Instrumentation {
 
             SandboxInstrumentation hook = new SandboxInstrumentation(current);
 
-            Field sCurrent = at.getDeclaredField("sCurrentInstrumentation");
-            sCurrent.setAccessible(true);
-            sCurrent.set(null, hook);
+            try {
+                Field sCurrent = at.getDeclaredField("sCurrentInstrumentation");
+                sCurrent.setAccessible(true);
+                sCurrent.set(null, hook);
+            } catch (Throwable ignored) {
+                // 部分 Android 版本屏蔽该静态字段，设置实例字段即可生效
+            }
             instField.set(thread, hook);
 
-            Field activityInst = Activity.class.getDeclaredField("mInstrumentation");
-            activityInst.setAccessible(true);
-            activityInst.set(currentActivity, hook);
+            try {
+                Field activityInst = Activity.class.getDeclaredField("mInstrumentation");
+                activityInst.setAccessible(true);
+                activityInst.set(currentActivity, hook);
+            } catch (Throwable ignored) {
+            }
 
             LogCollector.i(TAG, "Instrumentation 钩子已安装");
         } catch (Throwable t) {
