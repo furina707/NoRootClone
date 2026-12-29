@@ -206,6 +206,10 @@ public final class SandboxCore {
         targetResources = res;
     }
 
+    public static Resources getTargetResources() {
+        return targetResources;
+    }
+
     public static void setTargetClassLoader(ClassLoader cl) {
         targetClassLoader = cl;
     }

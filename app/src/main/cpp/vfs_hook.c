@@ -394,8 +394,8 @@ int vfs_install(const char *target_package,
     void *syms = libc ? libc : RTLD_NEXT;
 #define RESOLVE(field, type, name) \
     do { \
-        field = (type) dlsym(syms, name); \
-        if (!field) field = (type) dlsym(RTLD_NEXT, name); \
+        field = (type) dlsym(RTLD_NEXT, name); \
+        if (!field && syms != RTLD_NEXT) field = (type) dlsym(syms, name); \
     } while (0)
     RESOLVE(real_open, fn_open, "open");
     RESOLVE(real_openat, fn_openat, "openat");

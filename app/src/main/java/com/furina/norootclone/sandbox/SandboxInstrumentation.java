@@ -257,6 +257,15 @@ public class SandboxInstrumentation extends Instrumentation {
         SandboxCore.attachVirtualApplication(sandboxContext);
         setApplication(activity);
 
+        // Activity 继承 ContextThemeWrapper，会缓存 mResources/mTheme 而不走 mBase，
+        // 必须同步替换为目标 APK 的资源表，否则目标资源 ID 会 Resources$NotFoundException
+        android.content.res.Resources targetRes = SandboxCore.getTargetResources();
+        if (targetRes != null) {
+            Reflect.setField(activity, android.view.ContextThemeWrapper.class,
+                    "mResources", targetRes);
+            Reflect.setField(activity, android.view.ContextThemeWrapper.class, "mTheme", null);
+        }
+
         try {
             Field f = Activity.class.getDeclaredField("mInstrumentation");
             f.setAccessible(true);
