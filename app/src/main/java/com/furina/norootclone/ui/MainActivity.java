@@ -2,7 +2,6 @@ package com.furina.norootclone.ui;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.DialogInterface;
 import android.content.pm.ApplicationInfo;
 import android.os.Bundle;
 import android.os.Handler;
@@ -12,7 +11,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
 import android.widget.Button;
-import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
@@ -23,14 +21,13 @@ import com.furina.norootclone.R;
 import com.furina.norootclone.manager.CloneManager;
 import com.furina.norootclone.manager.LogCollector;
 import com.furina.norootclone.model.CloneInstance;
-import com.furina.norootclone.model.FingerprintProfile;
 import com.furina.norootclone.sandbox.SandboxCore;
 
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
-/** 宿主主界面：分身实例管理、指纹配置、启动与诊断。 */
+/** 宿主主界面：免 root / 免 ADB 的分身实例管理。 */
 public class MainActivity extends Activity {
     private static final String TAG = "MainActivity";
 
@@ -103,49 +100,16 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void showFingerprintEditor(CloneInstance instance) {
-        View view = LayoutInflater.from(this).inflate(R.layout.dialog_fingerprint, null);
-        EditText brand = view.findViewById(R.id.et_brand);
-        EditText model = view.findViewById(R.id.et_model);
-        EditText androidId = view.findViewById(R.id.et_android_id);
-        EditText imei = view.findViewById(R.id.et_imei);
-        EditText mac = view.findViewById(R.id.et_mac);
-        EditText lat = view.findViewById(R.id.et_lat);
-        EditText lon = view.findViewById(R.id.et_lon);
-
-        FingerprintProfile p = instance.profile;
-        brand.setText(p.brand);
-        model.setText(p.model);
-        androidId.setText(p.androidId);
-        imei.setText(p.imei);
-        mac.setText(p.macAddress);
-        lat.setText(String.valueOf(p.latitude));
-        lon.setText(String.valueOf(p.longitude));
-
+    private void showInstanceInfo(CloneInstance instance) {
+        String info = "实例 ID: " + instance.id
+                + "\n目标包名: " + instance.targetPackage
+                + "\n入口 Activity: " + instance.launchActivity
+                + "\n独立数据目录: " + instance.getVirtualDataDir(getFilesDir()).getAbsolutePath()
+                + "\nAPK 数量: " + (instance.apkPaths == null ? 0 : instance.apkPaths.length);
         new AlertDialog.Builder(this)
-                .setTitle("指纹配置 · " + instance.label)
-                .setView(view)
-                .setPositiveButton(R.string.save, (d, w) -> {
-                    p.brand = brand.getText().toString().trim();
-                    p.manufacturer = p.brand;
-                    p.model = model.getText().toString().trim();
-                    p.androidId = androidId.getText().toString().trim();
-                    p.imei = imei.getText().toString().trim();
-                    p.macAddress = mac.getText().toString().trim();
-                    try {
-                        p.latitude = Double.parseDouble(lat.getText().toString().trim());
-                        p.longitude = Double.parseDouble(lon.getText().toString().trim());
-                    } catch (NumberFormatException ignored) {
-                    }
-                    CloneManager.save(this, instances);
-                    Toast.makeText(this, "指纹已保存，下次启动分身生效", Toast.LENGTH_SHORT).show();
-                })
-                .setNeutralButton("重新随机", (d, w) -> {
-                    instance.profile = FingerprintProfile.randomFor(instance.targetPackage);
-                    CloneManager.save(this, instances);
-                    Toast.makeText(this, "已生成新的随机指纹", Toast.LENGTH_SHORT).show();
-                })
-                .setNegativeButton(R.string.cancel, null)
+                .setTitle(instance.label)
+                .setMessage(info)
+                .setPositiveButton(android.R.string.ok, null)
                 .show();
     }
 
@@ -203,11 +167,10 @@ public class MainActivity extends Activity {
             }
             CloneInstance item = instances.get(position);
             h.label.setText(item.label + " · #" + item.id);
-            h.pkg.setText(item.targetPackage + "\n"
-                    + (item.profile == null ? "" : item.profile.brand + " " + item.profile.model
-                    + " · AndroidID " + item.profile.androidId));
+            h.pkg.setText(item.targetPackage + "\n数据目录: "
+                    + item.getVirtualDataDir(getFilesDir()).getAbsolutePath());
             h.launch.setOnClickListener(w -> launch(item));
-            h.fingerprint.setOnClickListener(w -> showFingerprintEditor(item));
+            h.info.setOnClickListener(w -> showInstanceInfo(item));
             h.delete.setOnClickListener(w -> new AlertDialog.Builder(MainActivity.this)
                     .setTitle("删除分身")
                     .setMessage("确定删除 [" + item.label + "] 及其隔离数据吗？")
@@ -227,14 +190,14 @@ public class MainActivity extends Activity {
         final TextView label;
         final TextView pkg;
         final Button launch;
-        final Button fingerprint;
+        final Button info;
         final Button delete;
 
         ViewHolder(View v) {
             label = v.findViewById(R.id.tv_label);
             pkg = v.findViewById(R.id.tv_package);
             launch = v.findViewById(R.id.btn_launch);
-            fingerprint = v.findViewById(R.id.btn_fingerprint);
+            info = v.findViewById(R.id.btn_info);
             delete = v.findViewById(R.id.btn_delete);
         }
     }

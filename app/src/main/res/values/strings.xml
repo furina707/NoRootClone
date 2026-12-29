@@ -2,7 +2,7 @@
     <string name="app_name">NoRootClone 免-root分身</string>
     <string name="add_clone">添加分身</string>
     <string name="launch">启动</string>
-    <string name="edit_fingerprint">指纹配置</string>
+    <string name="info">实例信息</string>
     <string name="delete">删除</string>
     <string name="logs">诊断日志</string>
     <string name="empty_hint">还没有分身实例，点击右上角「添加分身」选择已安装应用</string>

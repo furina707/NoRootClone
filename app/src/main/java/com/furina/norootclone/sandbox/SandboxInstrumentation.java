@@ -20,10 +20,16 @@ import java.lang.reflect.Method;
  */
 public class SandboxInstrumentation extends Instrumentation {
     private static final String TAG = "SandboxInstrumentation";
+    private static final ThreadLocal<String> PENDING_TARGET = new ThreadLocal<>();
+
     private final Instrumentation original;
 
     public SandboxInstrumentation(Instrumentation original) {
         this.original = original;
+    }
+
+    public static void setPendingTargetClass(String className) {
+        PENDING_TARGET.set(className);
     }
 
     @SuppressWarnings("unchecked")
@@ -63,10 +69,25 @@ public class SandboxInstrumentation extends Instrumentation {
                 : intent.getStringExtra(SandboxCore.EXTRA_TARGET_CLASS);
         if (targetClass != null && StubActivity.class.getName().equals(className)) {
             ClassLoader targetCl = SandboxCore.getTargetClassLoader();
+            PENDING_TARGET.remove();
             LogCollector.i(TAG, "占坑还原: " + className + " -> " + targetClass);
             return super.newActivity(targetCl != null ? targetCl : cl, targetClass, intent);
         }
         return super.newActivity(cl, className, intent);
+    }
+
+    /** Android 8 (API 26/27) 兼容入口：SDK 34 中已无此重载，故不加 @Override。 */
+    public Activity newActivity(ClassLoader cl, String className)
+            throws InstantiationException, IllegalAccessException, ClassNotFoundException {
+        String targetClass = PENDING_TARGET.get();
+        PENDING_TARGET.remove();
+        if (targetClass != null && StubActivity.class.getName().equals(className)) {
+            ClassLoader targetCl = SandboxCore.getTargetClassLoader();
+            LogCollector.i(TAG, "占坑还原(API 26/27): " + className + " -> " + targetClass);
+            return (Activity) (targetCl != null ? targetCl : cl).loadClass(targetClass)
+                    .getDeclaredConstructor().newInstance();
+        }
+        return (Activity) cl.loadClass(className).getDeclaredConstructor().newInstance();
     }
 
     @Override
@@ -91,7 +112,7 @@ public class SandboxInstrumentation extends Instrumentation {
         CloneInstance instance = SandboxCore.getCurrentInstance();
         if (instance == null) return;
 
-        // 让目标应用看到的 Intent 组件是它自己，而不是占坑 Activity
+        // 目标应用看到的 Intent 组件应是它自己，而不是占坑 Activity
         intent.setComponent(new ComponentName(instance.targetPackage, targetClass));
         activity.setIntent(intent);
 
@@ -110,6 +131,7 @@ public class SandboxInstrumentation extends Instrumentation {
     }
 
     private static void setBaseContext(Activity activity, Context context) {
+        if (context == null) return;
         try {
             Class<?> c = activity.getClass();
             while (c != null && c != Context.class) {

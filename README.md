@@ -1,82 +1,71 @@
-# NoRootClone · 普通手机免 Root 分身沙箱
+# NoRootClone Lite · 免 Root / 免 ADB 应用分身
 
-一个**不依赖 Root、不依赖 Xposed/LSPosed、不修改系统分区**的 Android 应用分身（多开）原型实现。
-宿主 App 把目标 APK 复制到自己的私有目录，在**同一进程内**完成 Dex/资源加载、占坑组件还原、数据目录隔离与指纹代理，
-从而让普通未 root 的手机也能运行独立数据、独立指纹的应用分身。
+一个**纯 Java、无 native Hook、不需要 root、不需要 ADB、不需要 Shizuku / Xposed / LSPosed** 的 Android 应用分身原型。
 
-> 与本机 `Root指纹隔离分身`（面向 KernelSU/LSPosed root 设备）不同，本项目专门面向**无 root 普通手机**。
+面向 **Android 8–10**（也面向更高版本做尽力兼容），只做一件事：把已安装应用的 APK 复制到宿主私有目录，在宿主进程内加载运行，并为每个分身分配独立的数据目录。不做指纹伪造、不做反检测、不做系统级隔离。
+
+## 为什么是这套架构
+
+在「无 root + 无 ADB + Android 10 以下」三个条件下：
+
+- 系统多用户 / Work Profile 需要 `pm create-user` / `pm install-existing` 等 shell 权限，只能靠 root 或 ADB；Shizuku 在 Android 11 以下也必须先连电脑用 ADB 启动（无线调试是 Android 11 才引入的）→ **不可行**
+- 厂商自带「应用分身」第三方 App 无法程序化调用 → **不可行**
+- **进程内虚拟化（占坑 + ClassLoader + 沙箱 Context）** 只需要普通应用权限，且 Android 5–10 正是 VirtualApp / DroidPlugin 类技术最成熟的区间（隐藏 API 限制从 Android 9 才有，Android 9/10 用 Java 反射即可豁免）→ **唯一可行**
 
 ## 原理
 
 ```
 用户点击「启动分身」
    │
-   ├─ 1. VfsRedirect (进程内 ELF GOT Hook)
-   │     把 /data/user/0/<目标包名> 等 libc 路径重定向到
-   │     /data/user/0/<宿主包名>/virtual/users/<id>/<目标包名>
+   ├─ 1. HiddenApi.unseal()  (Android 9/10 Java 反射豁免隐藏 API；Android 8 自动跳过)
    │
-   ├─ 2. HiddenApi (JNI GetMethodID 豁免隐藏 API 限制)
+   ├─ 2. DexInjector
+   │     合并目标 APK 的 dexElements 到宿主 ClassLoader + AssetManager.addAssetPath
    │
-   ├─ 3. BuildPropOverride + ServiceManagerProxy
-   │     替换进程内 ServiceManager.sCache 的 Binder 代理：
-   │     settings → Android ID，telephony → IMEI/IMSI，
-   │     wifi → MAC，location → GPS，package → 目标 PackageInfo
-   │
-   ├─ 4. DexInjector
-   │     PathClassLoader 合并目标 APK 的 dexElements + AssetManager.addAssetPath
-   │
-   ├─ 5. SandboxInstrumentation.install()
+   ├─ 3. SandboxInstrumentation.install()
    │     替换 ActivityThread.mInstrumentation
    │
-   └─ 6. startActivity(StubActivity)
+   └─ 4. startActivity(StubActivity)
          系统只校验 Manifest 中声明的 StubActivity（AMS 通过），
-         Instrumentation.newActivity() 将其实例化为目标 APK 的真实 Activity，
-         callActivityOnCreate() 注入隔离 SandboxContext 与目标 Application。
+         Instrumentation.newActivity() 将其实例化为真实目标 Activity
+         （含 Android 8 的 2 参重载兼容），
+         callActivityOnCreate() 注入 SandboxContext 与目标 Application。
 ```
 
-所有修改都局限在**宿主进程内存**中，不触碰系统文件或其它 App 进程，因此不需要 root。
+`SandboxContext` 将 `getFilesDir()` / `getCacheDir()` / `getDatabasePath()` /
+`getSharedPreferences()` / `openFileOutput()` / `getExternalFilesDir()` 全部映射到
+`<宿主>/files/virtual/users/<实例ID>/<目标包名>/`，实现各分身之间与主应用之间的数据分离。
 
 ## 功能
 
-- 从手机已安装应用中选择目标，自动复制 base.apk / split apk 到宿主私有空间
-- 创建任意数量分身实例，每个实例拥有独立的：
-  - 数据目录（`files` / `cache` / `databases` / `shared_prefs` / `Android/data`）
-  - 指纹配置（BRAND / MODEL / Android ID / IMEI / IMSI / Wi-Fi MAC / GPS）
-- 一键随机指纹与手动编辑
-- 诊断日志面板（无需 adb 即可查看沙箱初始化状态）
-- GitHub Actions 自动构建 Debug APK
+- 选择已安装应用创建分身（自动复制 base.apk 与 split apk）
+- 支持创建多个实例，每个实例拥有独立 `files` / `cache` / `databases` / `shared_prefs`
+- 实例信息查看、删除（含隔离数据清理）
+- 诊断日志面板（无需 adb 即可排查启动问题）
+- GitHub Actions 自动构建 Debug APK，无需 NDK / CMake
 
 ## 构建
 
-需要 JDK 17 + Android SDK（platform 34、NDK 25.2.9519653、CMake 3.22.1）：
+只需 JDK 17 + Android SDK（platform 34、build-tools 34.0.0），**不需要 NDK**：
 
 ```bash
 ./gradlew assembleDebug
 # 产物：app/build/outputs/apk/debug/app-debug.apk
 ```
 
-也可以直接拉取 GitHub Actions 的 `NoRootClone-debug` artifact 或 Release 中的 APK。
+也可直接下载 GitHub Actions 的 `NoRootClone-Lite-debug` artifact 或 Release 中的 APK。
 
-## 已知限制（重要）
+## 已知限制
 
-这是一个可编译、结构完整的**用户态虚拟化原型**，并非商用的全兼容容器：
-
-1. **应用内二次跳转 Activity**：v1 仅替换入口 Activity 的启动；目标 App 内部再 `startActivity()` 到未在本宿主 Manifest 声明的组件时，会被 AMS 拒绝。完整方案需要继续挂钩 `Instrumentation.execStartActivity` 做全量占坑路由（以及 Service / Provider / Receiver 占坑）。
-2. **强校验应用**：带签名校验、Play Integrity、设备完整性检测或反虚拟机检测的应用可能无法运行或无法登录；免 root 沙箱无法绕过这类服务端风控。
-3. **系统 Android 版本**：GOT Hook、Hidden API 豁免与 `ServiceManager.sCache` 结构在 Android 15+ 可能变化，需要按版本适配。首次在真机使用时请看「诊断日志」。
-4. **指纹真实性**：IMEI / MAC 等是进程内对查询返回值的代理替换，并非真实修改了基带或网卡；`SystemProperties.get()` 等 native 读取不在 v1 拦截范围内。
-5. **仅 arm64 / x86_64**：`vfs_hook.c` 实现了这两个架构的 ELF 重定位类型。
-
-## 路线图
-
-- [ ] `execStartActivity` 全量占坑路由（应用内 Activity / Service / Provider / Receiver）
-- [ ] `SystemProperties` 与 libc `getprop` 拦截
-- [ ] 按 Android 15/16 适配 Binder 与 Hidden API
-- [ ] 分身导入/导出与指纹配置模板
+1. **只做 Java 层数据目录隔离**：目标代码若直接使用硬编码绝对路径 `/data/data/<目标包名>`（不走 Context API），不会自动重定向；v2 完整版曾有 native GOT Hook，本 Lite 版为免 NDK/免 ADB 已移除。
+2. **不做指纹隔离**：Android ID、IMEI、MAC、GPS、Build 均与主设备一致，因此不适合对抗账号风控或多设备指纹场景。
+3. **应用内二次跳转 Activity**：v1 仅替换入口 Activity 的启动；目标 App 内部跳转到未在本宿主 Manifest 声明的组件会被 AMS 拒绝，需要继续补齐 `execStartActivity` 全量占坑路由。
+4. **单进程共享**：多个分身共享宿主进程堆、GC 与线程池，一个分身崩溃会影响同进程的其他分身；建议同时运行 1–3 个实例。
+5. **Android 11+ 尽力兼容**：更高版本对隐藏 API 与反射的限制更严，需用 JNI `GetMethodID` 等方案适配（可参考 Git 历史中的完整版）。
 
 ## 法律与合规声明
 
-本项目仅供个人学习、安全研究与合法的账号/数据隔离用途。请勿用于欺诈、规避风控、批量营销或侵犯他人权益的行为。
+仅供个人学习、安全研究与合法的数据隔离用途。请勿用于欺诈、规避风控或侵犯他人权益的行为。
 
 ## License
 

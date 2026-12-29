@@ -36,11 +36,11 @@
             android:textSize="12sp" />
 
         <Button
-            android:id="@+id/btn_fingerprint"
+            android:id="@+id/btn_info"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="@string/edit_fingerprint"
+            android:text="@string/info"
             android:textSize="12sp" />
 
         <Button

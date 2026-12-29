@@ -15,7 +15,6 @@ public class CloneInstance {
     public String launchActivity;
     public String apkDir;
     public String[] apkPaths;
-    public FingerprintProfile profile;
 
     public File getVirtualDataDir(File hostFilesDir) {
         return new File(hostFilesDir, "virtual/users/" + id + "/" + targetPackage);
@@ -33,7 +32,6 @@ public class CloneInstance {
             o.put("targetPackage", targetPackage);
             o.put("launchActivity", launchActivity);
             o.put("apkDir", apkDir);
-            o.put("profile", profile == null ? new JSONObject() : profile.toJson());
             org.json.JSONArray arr = new org.json.JSONArray();
             if (apkPaths != null) {
                 for (String p : apkPaths) arr.put(p);
@@ -51,7 +49,6 @@ public class CloneInstance {
         c.targetPackage = o.optString("targetPackage");
         c.launchActivity = o.optString("launchActivity");
         c.apkDir = o.optString("apkDir");
-        c.profile = FingerprintProfile.fromJson(o.optJSONObject("profile"));
         org.json.JSONArray arr = o.optJSONArray("apkPaths");
         if (arr != null) {
             c.apkPaths = new String[arr.length()];

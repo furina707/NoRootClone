@@ -8,7 +8,6 @@ import android.content.pm.ResolveInfo;
 import android.content.Intent;
 
 import com.furina.norootclone.model.CloneInstance;
-import com.furina.norootclone.model.FingerprintProfile;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -20,6 +19,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 /** 负责实例持久化、已安装应用枚举以及目标 APK 复制到宿主私有空间。 */
 public final class CloneManager {
@@ -98,7 +98,7 @@ public final class CloneManager {
             throw new IllegalStateException("该应用没有可启动的 Activity: " + target.packageName);
         }
 
-        String id = FingerprintProfile.randomTag();
+        String id = UUID.randomUUID().toString().substring(0, 8);
         File cloneDir = new File(ctx.getFilesDir(), "clones/" + id);
         File apkDir = new File(cloneDir, "apk");
         if (!apkDir.mkdirs() && !apkDir.isDirectory()) {
@@ -121,7 +121,6 @@ public final class CloneManager {
         instance.launchActivity = launch;
         instance.apkDir = apkDir.getAbsolutePath();
         instance.apkPaths = copied.toArray(new String[0]);
-        instance.profile = FingerprintProfile.randomFor(target.packageName);
         return instance;
     }
 

@@ -1,4 +1,4 @@
-name: Build NoRootClone APK
+name: Build NoRootClone Lite APK
 
 on:
   push:
@@ -19,14 +19,14 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android SDK, NDK and CMake
+      - name: Install Android SDK platform and build-tools
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
         run: |
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           yes | sdkmanager --licenses || true
-          sdkmanager --install "platforms;android-34" "build-tools;34.0.0" "ndk;25.2.9519653" "cmake;3.22.1"
+          sdkmanager --install "platforms;android-34" "build-tools;34.0.0"
 
       - name: Build debug APK
         run: |
@@ -36,13 +36,5 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NoRootClone-debug
+          name: NoRootClone-Lite-debug
           path: app/build/outputs/apk/debug/*.apk
-
-      - name: Create Release on tag
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: app/build/outputs/apk/debug/*.apk
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
